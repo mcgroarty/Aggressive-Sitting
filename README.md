@@ -4,21 +4,23 @@ Aggressive Sitting is a personal-use iPhone meditation app. Podcast episodes
 are the meditation content. Listening is recorded as mindful minutes in Apple
 Health.
 
-The app is **planned and not yet implemented**. This repository currently holds
-the design and the instructions that keep that design current.
+The first complete version is implemented. Open `AggressiveSitting.xcodeproj`
+in Xcode, select a signing team, and install the app on an iPhone.
 
 Product requirements and design decisions live in [DESIGN.md](DESIGN.md).
 Coding agents should follow [AGENTS.md](AGENTS.md).
 
 ## Status
 
-Nothing in the app has been built yet. There is no Xcode project, no playback,
-and no HealthKit integration in this repository.
+The repository contains a native SwiftUI iPhone app, unit tests, GitHub
+Actions that build the app and run those tests, and Dependabot configuration.
 
-When implementation starts, this README will describe setup, usage, and the
-current architecture.
+The owner still needs to sign the app with an Apple developer account and
+install it on a physical iPhone. Background playback, lock-screen controls,
+iCloud Keychain transfer, Health permissions, and device backup should be
+checked on that device.
 
-## What the app will do
+## What the app does
 
 - Subscribe to one or more standard podcast RSS feeds, including optional
   username and password for a feed.
@@ -36,47 +38,105 @@ current architecture.
   credit so a later listen can count again.
 - Stream episodes. Offline downloads are not part of the plan.
 
-The owner will sign the app with an Apple developer account and install it on
-their own iPhone. Distribution and sale are out of scope.
+## Setup and signing
 
-## How the planned app fits together
+1. Install Xcode 16 or later. This project was built with Xcode 27.2.
+2. Open `AggressiveSitting.xcodeproj`.
+3. Select the **AggressiveSitting** target, then **Signing & Capabilities**.
+4. Choose your Apple developer team. The repository does not contain a team
+   identifier.
+5. Connect an iPhone, select it as the run destination, and run the app.
+6. On the iPhone, trust the developer if iOS asks, and allow Health access
+   when the app first starts playback.
 
-The first version is native Swift with SwiftUI, using Apple’s built-in
-frameworks where they cover the need.
+The committed bundle identifier is `me.mcgroarty.aggressive-sitting`. The unit
+test bundle identifier is `me.mcgroarty.aggressive-sitting.tests`. Keep the app
+identifier stable so Health records and Keychain items remain associated with
+the same app.
 
-Conceptually the pieces are:
+To change the bundle identifier later, edit `PRODUCT_BUNDLE_IDENTIFIER` in
+`project.yml` and the matching test identifier, then run `xcodegen generate`.
+You can also change the identifiers in Xcode, but regenerating from
+`project.yml` will overwrite project-file edits.
 
-1. **Feed list** — the home screen. The user adds or removes RSS feeds here.
+If you edit `project.yml`, regenerate the Xcode project with
+[XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+xcodegen generate
+```
+
+The owner can also keep using the committed `.xcodeproj` without installing
+XcodeGen.
+
+### Capabilities used on device
+
+- HealthKit, for mindful sessions
+- Background Modes: Audio, for lock-screen and background playback
+- Keychain / iCloud Keychain, for optional feed credentials
+
+iCloud Keychain must be enabled for credentials to transfer to a new iPhone.
+Device backup alone does not transfer those credentials. Application Support
+state, including played status and resume positions, is included in iCloud
+device backup.
+
+## How the app fits together
+
+The app is native Swift with SwiftUI and Apple frameworks only.
+
+1. **Feed list** — the home screen. The title image sits at the top. The user
+   adds or removes RSS feeds here.
 2. **Episode list** — one feed at a time, loaded from that feed’s RSS.
-3. **Player** — streams the selected episode and exposes standard transport
-   controls in the app, in the background, and on the lock screen.
+3. **Player** — streams the selected episode and exposes transport controls in
+   the app, in the background, and on the lock screen.
 4. **Local state** — feeds, episode played status, and resume positions stored
-   in Application Support so they are included in iCloud device backups.
-5. **Keychain** — optional feed credentials, stored as iCloud Keychain items so
-   they can transfer through iCloud Keychain synchronization, which is separate
-   from device backup, and sent only over HTTPS to the exact host of that feed.
+   as JSON in Application Support so they are included in iCloud device
+   backups.
+5. **Keychain** — optional feed credentials, stored as iCloud Keychain items
+   and sent only over HTTPS to the exact host of that feed.
 6. **Apple Health** — a mindful session written when an episode counts as
    listened, linked to local state by an app-generated identifier so the
    credit can be withdrawn later, including after a restore to a new iPhone.
 
-Artwork supplied for the project will be added when implementation starts. It
-will be used as the app icon and as a title image, including as fallback
-player artwork when an episode has none.
+`AppStore` is the coordinator the screens observe. `PlaybackController` owns
+the single `AVPlayer`. `ListenCreditPolicy` and `CredentialPolicy` hold the
+rules that unit tests can check without the network or HealthKit.
 
-The UI will be built in a working form first and refined afterward.
+Artwork lives in `Artwork/title-art.png` and is used as the app icon, the feed
+list title image, and fallback player artwork.
+
+## Tests and continuous integration
+
+Unit tests use fictional feeds, hosts, and credentials only.
+
+In Xcode, choose the **AggressiveSitting** scheme and run tests.
+
+From the command line, pick an available iPhone simulator and run:
+
+```sh
+xcodebuild test \
+  -project AggressiveSitting.xcodeproj \
+  -scheme AggressiveSitting \
+  -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+GitHub Actions builds the app for a generic iOS device and runs the unit tests
+on an iPhone simulator. Dependabot watches GitHub Actions and Swift package
+manifests.
 
 ## Privacy
 
 This repository is public. Documentation, tests, and fixtures use fictional
-data. Real feed URLs, credentials, signing identifiers, and personal details
-do not belong here.
+data. Real feed URLs, credentials, signing team identifiers, and personal
+details do not belong here. The owner approved committing the bundle
+identifier `me.mcgroarty.aggressive-sitting`.
 
 ## Documentation map
 
 | File | Role |
 | --- | --- |
 | [DESIGN.md](DESIGN.md) | Agreed requirements and design decisions |
-| [README.md](README.md) | Human overview, status, and how the app fits together |
+| [README.md](README.md) | Human overview, setup, usage, and architecture |
 | [AGENTS.md](AGENTS.md) | Instructions for coding agents |
 | [CLAUDE.md](CLAUDE.md) | Pointer so Claude Code loads `AGENTS.md` |
 | [.cursor/rules/read-design-docs.mdc](.cursor/rules/read-design-docs.mdc) | Always-applied Cursor / Grok Build rule |

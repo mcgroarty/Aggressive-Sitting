@@ -1,0 +1,70 @@
+# XcodeGen spec used to generate AggressiveSitting.xcodeproj.
+# The owner opens the generated .xcodeproj in Xcode; this file is the
+# reproducible source for that project. After editing this file, run:
+#   xcodegen generate
+name: AggressiveSitting
+options:
+  bundleIdPrefix: me.mcgroarty
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+  xcodeVersion: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    CLANG_ENABLE_MODULES: YES
+targets:
+  AggressiveSitting:
+    type: application
+    platform: iOS
+    sources:
+      - path: AggressiveSitting
+        excludes:
+          - Info.plist
+          - AggressiveSitting.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.mcgroarty.aggressive-sitting
+        PRODUCT_NAME: AggressiveSitting
+        INFOPLIST_FILE: AggressiveSitting/Info.plist
+        CODE_SIGN_ENTITLEMENTS: AggressiveSitting/AggressiveSitting.entitlements
+        CODE_SIGN_STYLE: Automatic
+        # Left empty on purpose. The owner selects a signing team in Xcode.
+        DEVELOPMENT_TEAM: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        GENERATE_INFOPLIST_FILE: NO
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 1.0
+        SWIFT_STRICT_CONCURRENCY: targeted
+    scheme:
+      testTargets:
+        - AggressiveSittingTests
+      gatherCoverageData: true
+  AggressiveSittingTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AggressiveSittingTests
+        excludes:
+          - Fixtures
+      - path: AggressiveSittingTests/Fixtures
+        buildPhase: resources
+        type: group
+    dependencies:
+      - target: AggressiveSitting
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: me.mcgroarty.aggressive-sitting.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: ""
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/AggressiveSitting.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AggressiveSitting"
+        BUNDLE_LOADER: "$(TEST_HOST)"
