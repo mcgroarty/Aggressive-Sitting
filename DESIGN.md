@@ -122,7 +122,12 @@ minutes again. That outcome is accepted.
 - Support lock screen (and equivalent system now-playing) controls, with the
   same single-episode behavior as in-app controls.
 - Report a playback failure and stop showing the episode as playing.
-- Pause and update the transport state when audio is interrupted.
+  Pressing Play after a failure reloads the stream from the saved position.
+- Pause and update the transport state when audio is interrupted. Resume
+  after the interruption only if the episode was playing beforehand and the
+  user did not pause, finish, or fail in the meantime.
+- Ignore delayed end and failure callbacks that belong to an earlier
+  playback session or a replaced item.
 
 ### Resume
 

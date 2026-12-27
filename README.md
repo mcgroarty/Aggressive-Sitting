@@ -134,7 +134,8 @@ If Application Support cannot be opened, the app reports the failure and does
 not write listening state to temporary storage.
 
 Playback failures and Health errors are shown as alerts, including while the
-player sheet is open. Cancelling Add Feed stops an in-flight add before it
+player sheet is open. After a stream failure, Play reloads the episode from
+the saved position. Cancelling Add Feed stops an in-flight add before it
 is saved.
 
 ## Privacy

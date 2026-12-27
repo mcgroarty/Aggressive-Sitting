@@ -92,6 +92,18 @@ final class PlaybackController: NSObject {
     /// True while a seek or rewind is in flight. Ticks during that window
     /// must not report a stale playhead under a new session.
     private var suppressPositionReports = false
+    /// True after the current item fails. Play must reload the stream
+    /// instead of calling `AVPlayer.play()` on a dead item.
+    private var itemFailed = false
+    /// Episode, feed, and credentials for the loaded item, kept so Play
+    /// can rebuild the stream after a failure.
+    private var currentEpisode: Episode?
+    private var currentFeed: Feed?
+    private var currentCredentials: FeedCredentials?
+    /// Play intent from before an audio interruption. Resume after the
+    /// interruption only if this was true and the user did not pause,
+    /// finish, or fail in the meantime.
+    private var resumeAfterInterruption = false
 
     override init() {
         super.init()
@@ -129,9 +141,14 @@ final class PlaybackController: NSObject {
     ) {
         self.feedURL = feed.url
         self.credentials = credentials
+        currentEpisode = episode
+        currentFeed = feed
+        currentCredentials = credentials
         sessionID = UUID()
         wantsToPlay = true
         didReachEnd = false
+        itemFailed = false
+        resumeAfterInterruption = false
         activateAudioSession()
 
         let asset = makeAsset(for: episode.audioURL, feedURL: feed.url, credentials: credentials)
@@ -157,6 +174,8 @@ final class PlaybackController: NSObject {
 
     func pause() {
         wantsToPlay = false
+        // A manual pause cancels any pending resume after an interruption.
+        resumeAfterInterruption = false
         player.pause()
         snapshot.isPlaying = false
         snapshot.position = currentSeconds()
@@ -168,6 +187,16 @@ final class PlaybackController: NSObject {
         guard snapshot.episodeID != nil else { return }
         activateAudioSession()
         wantsToPlay = true
+        resumeAfterInterruption = false
+        // A failed item cannot be revived with `play()`. Reload the
+        // stream from the saved position, which is the same path used
+        // when the episode is first opened.
+        if PlaybackCallbackPolicy.shouldReloadAfterFailure(itemFailed: itemFailed),
+           let episode = currentEpisode,
+           let feed = currentFeed {
+            play(episode: episode, feed: feed, credentials: currentCredentials, startAt: snapshot.position)
+            return
+        }
         // After the item ends, AVPlayer stays parked at the duration.
         // Play must rewind or the completed episode cannot restart.
         if didReachEnd || isParkedAtEnd() {
@@ -242,12 +271,17 @@ final class PlaybackController: NSObject {
     func stopAndReset() {
         wantsToPlay = false
         didReachEnd = false
+        itemFailed = false
+        resumeAfterInterruption = false
         sessionID = UUID()
         player.pause()
         player.replaceCurrentItem(with: nil)
         snapshot = .idle
         feedURL = nil
         credentials = nil
+        currentEpisode = nil
+        currentFeed = nil
+        currentCredentials = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         publish()
     }
@@ -257,8 +291,10 @@ final class PlaybackController: NSObject {
     func stopAndRewind() {
         wantsToPlay = false
         didReachEnd = false
+        resumeAfterInterruption = false
         // Invalidate in-flight callbacks from before the rewind so a late
-        // position cannot re-credit the episode that was just withdrawn.
+        // position or end event cannot re-credit the episode that was
+        // just withdrawn.
         sessionID = UUID()
         snapshot.sessionID = sessionID
         suppressPositionReports = true
@@ -341,16 +377,17 @@ final class PlaybackController: NSObject {
         if let failureObserver {
             NotificationCenter.default.removeObserver(failureObserver)
         }
-        // Capture the item, not a session ID. Mark Unplayed changes the
-        // session while keeping the same item, so the observer must be
-        // rebound and must read the current session at callback time.
+        // Capture both the item and the session. Mark Unplayed keeps the
+        // same item but starts a new session, so an already queued end or
+        // failure callback must not act on the withdrawn listen.
+        let expectedSession = sessionID
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.player.currentItem === item else { return }
+                guard let self, self.acceptsCallback(item: item, session: expectedSession) else { return }
                 self.handleEnded()
             }
         }
@@ -360,16 +397,28 @@ final class PlaybackController: NSObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.handleFailure()
+                guard let self, self.acceptsCallback(item: item, session: expectedSession) else { return }
+                self.handleFailure()
             }
         }
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
+                guard let self, self.acceptsCallback(item: item, session: expectedSession) else { return }
                 if item.status == .failed {
-                    self?.handleFailure()
+                    self.handleFailure()
                 }
             }
         }
+    }
+
+    /// True when a callback still belongs to the loaded item and session.
+    private func acceptsCallback(item: AVPlayerItem, session: UUID) -> Bool {
+        PlaybackCallbackPolicy.accepts(
+            callbackSession: session,
+            currentSession: sessionID,
+            callbackItemID: ObjectIdentifier(item),
+            currentItemID: player.currentItem.map(ObjectIdentifier.init)
+        )
     }
 
     private func observeInterruptions() {
@@ -393,21 +442,38 @@ final class PlaybackController: NSObject {
         }
         switch type {
         case .began:
+            // Remember whether this episode was actually playing. A later
+            // `.shouldResume` only means the system allows playback again.
+            // Set the flag after `pause()`, because a user pause clears it.
+            let shouldResume = wantsToPlay && !didReachEnd && !itemFailed
             pause()
+            resumeAfterInterruption = shouldResume
         case .ended:
             let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
-            if options.contains(.shouldResume) {
+            let shouldResume = PlaybackCallbackPolicy.shouldResumeAfterInterruption(
+                wasPlayingBeforeInterruption: resumeAfterInterruption,
+                systemAllowsResume: options.contains(.shouldResume),
+                didReachEnd: didReachEnd,
+                itemFailed: itemFailed,
+                userCancelledResume: false
+            )
+            resumeAfterInterruption = false
+            if shouldResume {
                 resume()
             }
         @unknown default:
+            resumeAfterInterruption = false
             pause()
         }
     }
 
     private func handleFailure() {
         wantsToPlay = false
+        itemFailed = true
+        resumeAfterInterruption = false
         snapshot.isPlaying = false
+        snapshot.position = currentSeconds()
         player.pause()
         publish()
         updateNowPlaying()
@@ -436,6 +502,7 @@ final class PlaybackController: NSObject {
         snapshot.isPlaying = false
         wantsToPlay = false
         didReachEnd = true
+        resumeAfterInterruption = false
         player.pause()
         publish()
         updateNowPlaying()
