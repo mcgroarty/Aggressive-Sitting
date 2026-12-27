@@ -52,8 +52,9 @@ Conceptually the pieces are:
    controls in the app, in the background, and on the lock screen.
 4. **Local state** — feeds, episode played status, and resume positions stored
    in Application Support so they are included in iCloud device backups.
-5. **Keychain** — optional feed credentials, stored in iCloud Keychain and
-   sent only over HTTPS to the exact host of that feed.
+5. **Keychain** — optional feed credentials, stored as iCloud Keychain items so
+   they can transfer through iCloud Keychain synchronization, which is separate
+   from device backup, and sent only over HTTPS to the exact host of that feed.
 6. **Apple Health** — a mindful session written when an episode counts as
    listened, linked to local state by an app-generated identifier so the
    credit can be withdrawn later, including after a restore to a new iPhone.

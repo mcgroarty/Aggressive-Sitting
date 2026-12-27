@@ -73,8 +73,10 @@ A feed may optionally have a username and password.
 
 If credentials are present:
 
-- Store them in the iOS Keychain, using iCloud Keychain so they transfer with a
-  device backup (see Persistence and device transfer).
+- Store them in the iOS Keychain as iCloud Keychain items so they can transfer
+  to a new iPhone. iCloud Keychain synchronization is separate from iCloud
+  device backup and works only when iCloud Keychain is enabled (see Persistence
+  and device transfer).
 - Send them only over HTTPS.
 - Send them only to the exact host of the feed URL.
 - Use them for every asset fetched from that same host, including artwork and
@@ -143,12 +145,17 @@ that episode to the beginning.
 
 ## Persistence and device transfer
 
-All persistent app state must be fully included in iCloud device backups and
-must transfer successfully to a new iPhone.
+All persistent app state must transfer successfully to a new iPhone.
 
-- Store persistent state in Application Support.
+Application Support data and feed credentials use different transfer paths:
+
+- Store persistent app state other than credentials in Application Support, and
+  include that state in iCloud device backups.
 - Only recreatable caches, such as artwork, may be excluded from backup.
-- Store feed credentials in iCloud Keychain so they transfer.
+- Store feed credentials in the Keychain as iCloud Keychain items. Those items
+  transfer through iCloud Keychain synchronization, which is independent of
+  device backup and requires iCloud Keychain to be enabled. Device backup alone
+  is not the credential transfer path.
 - Link each Health entry with an app-generated identifier stored both locally
   and in the Health entry metadata, so withdrawal still works after transfer.
 - Keep a stable bundle identifier and signing team.
