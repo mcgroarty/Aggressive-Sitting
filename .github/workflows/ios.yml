@@ -1,17 +1,25 @@
 name: Build and Test
 
 on:
-  push:
   pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   ios:
     runs-on: xcode-27
+    timeout-minutes: 30
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
 
       - name: Select Xcode
+        timeout-minutes: 5
         run: |
           if [ -d /Applications/Xcode_27.2.app ]; then
             sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -22,6 +30,7 @@ jobs:
           xcrun simctl list devices available
 
       - name: Build for iOS device without signing
+        timeout-minutes: 15
         run: |
           xcodebuild \
             -project AggressiveSitting.xcodeproj \
@@ -32,6 +41,7 @@ jobs:
             build
 
       - name: Run unit tests
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           DESTINATION="$(python3 - <<'PY'
@@ -55,10 +65,15 @@ jobs:
           PY
           )"
           echo "Using destination: ${DESTINATION}"
+          # `-collect-test-diagnostics never` skips `simctl diagnose`.
+          # On the iOS 27 simulator that collection can sit for 600 seconds
+          # after tests finish, even when every test passed, if a runtime
+          # warning was reported. The tests themselves still run.
           xcodebuild \
             -project AggressiveSitting.xcodeproj \
             -scheme AggressiveSitting \
             -destination "${DESTINATION}" \
             -configuration Debug \
+            -collect-test-diagnostics never \
             CODE_SIGNING_ALLOWED=NO \
             test

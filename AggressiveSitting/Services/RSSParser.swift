@@ -207,34 +207,50 @@ final class RSSParser: NSObject, XMLParserDelegate {
 
     // MARK: - Field parsers
 
-    /// Accepts absolute http or https URLs. Feed subscription itself still
-    /// requires HTTPS; episode assets may be http on older podcast hosts,
-    /// but credentials are never attached to a non-HTTPS request.
+    /// Accepts HTTPS URLs with a host. HTTP, FTP, file, and other schemes
+    /// are rejected so the player never receives an asset App Transport
+    /// Security will block, and so credentials stay on HTTPS.
     static func makeURL(_ raw: String?) -> URL? {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed), url.scheme != nil else {
+        guard !trimmed.isEmpty, let url = URL(string: trimmed), CredentialPolicy.isHTTPSURL(url) else {
             return nil
         }
         return url
     }
 
     /// Parses `itunes:duration`, which may be seconds, `MM:SS`, or `HH:MM:SS`.
+    /// Overflowing, negative, or non-finite values become unknown rather
+    /// than trapping.
     static func parseDuration(_ raw: String) -> TimeInterval? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let seconds = TimeInterval(trimmed), seconds > 0 {
+        if let seconds = TimeInterval(trimmed), seconds.isFinite, seconds > 0, seconds < TimeInterval(Int.max) {
             return seconds
         }
         let parts = trimmed.split(separator: ":").map(String.init)
         guard (2...3).contains(parts.count) else { return nil }
         let numbers = parts.compactMap { Int($0) }
-        guard numbers.count == parts.count else { return nil }
+        guard numbers.count == parts.count, numbers.allSatisfy({ $0 >= 0 }) else { return nil }
+
+        // `multipliedReportingOverflow` is Swift's checked arithmetic,
+        // similar to testing a C multiply before it wraps.
         let seconds: Int
         if numbers.count == 3 {
-            seconds = numbers[0] * 3600 + numbers[1] * 60 + numbers[2]
+            let hours = numbers[0].multipliedReportingOverflow(by: 3600)
+            let minutes = numbers[1].multipliedReportingOverflow(by: 60)
+            if hours.overflow || minutes.overflow { return nil }
+            let hourPlusMinute = hours.partialValue.addingReportingOverflow(minutes.partialValue)
+            if hourPlusMinute.overflow { return nil }
+            let total = hourPlusMinute.partialValue.addingReportingOverflow(numbers[2])
+            if total.overflow { return nil }
+            seconds = total.partialValue
         } else {
-            seconds = numbers[0] * 60 + numbers[1]
+            let minutes = numbers[0].multipliedReportingOverflow(by: 60)
+            if minutes.overflow { return nil }
+            let total = minutes.partialValue.addingReportingOverflow(numbers[1])
+            if total.overflow { return nil }
+            seconds = total.partialValue
         }
         return seconds > 0 ? TimeInterval(seconds) : nil
     }

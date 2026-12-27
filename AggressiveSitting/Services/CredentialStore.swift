@@ -23,12 +23,17 @@ enum CredentialStoreError: Error {
 /// In-memory store used by unit tests. Never talks to the real Keychain.
 final class MemoryCredentialStore: CredentialStoring {
     private var items: [UUID: FeedCredentials] = [:]
+    var setError: Error?
+    var deleteError: Error?
 
     func credentials(for feedID: UUID) throws -> FeedCredentials? {
         items[feedID]
     }
 
     func setCredentials(_ credentials: FeedCredentials?, for feedID: UUID) throws {
+        if let setError {
+            throw setError
+        }
         if let credentials, !credentials.isEmpty {
             items[feedID] = credentials
         } else {
@@ -37,6 +42,9 @@ final class MemoryCredentialStore: CredentialStoring {
     }
 
     func deleteCredentials(for feedID: UUID) throws {
+        if let deleteError {
+            throw deleteError
+        }
         items.removeValue(forKey: feedID)
     }
 }

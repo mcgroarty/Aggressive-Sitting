@@ -5,12 +5,14 @@
 // episode; playback stops at the end.
 
 import SwiftUI
+import UIKit
 
 struct PlayerView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State private var sliderValue: Double = 0
     @State private var isScrubbing = false
+    @State private var artworkImage: UIImage?
 
     var body: some View {
         NavigationStack {
@@ -99,24 +101,38 @@ struct PlayerView: View {
             .onAppear {
                 sliderValue = store.playback.position
             }
+            .task(id: store.playback.artworkURL) {
+                await loadArtwork()
+            }
         }
     }
 
     @ViewBuilder
     private var artwork: some View {
-        if let url = store.playback.artworkURL {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFit()
-                default:
-                    fallbackArtwork
-                }
-            }
-            .frame(maxWidth: 280, maxHeight: 280)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        if let artworkImage {
+            Image(uiImage: artworkImage)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 280, maxHeight: 280)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         } else {
             fallbackArtwork
+        }
+    }
+
+    /// Loads artwork through `FeedClient` so same-host credentials and the
+    /// artwork cache are used. `AsyncImage` would fetch without either.
+    private func loadArtwork() async {
+        artworkImage = nil
+        guard
+            let url = store.playback.artworkURL,
+            let feedID = store.playback.feedID,
+            let feed = store.feed(id: feedID)
+        else {
+            return
+        }
+        if let data = await store.artworkData(for: url, feed: feed) {
+            artworkImage = UIImage(data: data)
         }
     }
 

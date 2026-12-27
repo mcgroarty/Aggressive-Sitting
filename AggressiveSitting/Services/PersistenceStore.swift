@@ -7,6 +7,12 @@
 
 import Foundation
 
+enum PersistenceStoreError: Error, Equatable {
+    /// Application Support could not be opened, so this store refuses to
+    /// pretend that a temporary folder is durable storage.
+    case unavailable
+}
+
 /// Reads and writes `AppSnapshot` as JSON on disk.
 ///
 /// `JSONEncoder` / `JSONDecoder` are Foundation's serialization tools,
@@ -14,13 +20,31 @@ import Foundation
 final class PersistenceStore {
     private let fileURL: URL
     private let fileManager: FileManager
+    private let available: Bool
+
+    /// Serial queue so snapshot writes do not run on the UI actor.
+    /// A serial queue is the GCD equivalent of a mutex-protected worker.
+    private let ioQueue = DispatchQueue(label: "me.mcgroarty.aggressive-sitting.persistence")
 
     /// - Parameter directory: Folder that will hold `state.json`. Tests
     ///   pass a temporary directory; the app passes Application Support.
-    init(directory: URL, fileManager: FileManager = .default) {
+    init(directory: URL, fileManager: FileManager = .default, available: Bool = true) {
         self.fileManager = fileManager
         self.fileURL = directory.appendingPathComponent("state.json")
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.available = available
+        if available {
+            try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+    }
+
+    /// Store that refuses to load or save. Used when Application Support
+    /// cannot be created, so state is never quietly written to a folder
+    /// iOS may purge.
+    static func unavailable() -> PersistenceStore {
+        PersistenceStore(
+            directory: URL(fileURLWithPath: "/dev/null/AggressiveSitting-unavailable"),
+            available: false
+        )
     }
 
     /// Default on-device location: Application Support/AggressiveSitting.
@@ -36,6 +60,7 @@ final class PersistenceStore {
     }
 
     func load() throws -> AppSnapshot {
+        guard available else { throw PersistenceStoreError.unavailable }
         guard fileManager.fileExists(atPath: fileURL.path) else {
             return AppSnapshot()
         }
@@ -44,14 +69,30 @@ final class PersistenceStore {
     }
 
     func save(_ snapshot: AppSnapshot) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(snapshot)
-        // Atomic write: Foundation writes a temp file and then replaces
-        // the destination, so a crash mid-save is less likely to corrupt
-        // the previous snapshot. This is similar to write-then-rename.
-        try data.write(to: fileURL, options: [.atomic])
+        guard available else { throw PersistenceStoreError.unavailable }
+        try ioQueue.sync {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(snapshot)
+            // Atomic write: Foundation writes a temp file and then replaces
+            // the destination, so a crash mid-save is less likely to corrupt
+            // the previous snapshot. This is similar to write-then-rename.
+            try data.write(to: fileURL, options: [.atomic])
+        }
     }
+
+    /// Moves an unreadable `state.json` aside so a later save cannot
+    /// destroy a file that might still be recoverable by hand.
+    func quarantineUnreadableFile() throws {
+        guard available else { throw PersistenceStoreError.unavailable }
+        guard fileManager.fileExists(atPath: fileURL.path) else { return }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let quarantined = fileURL.deletingLastPathComponent()
+            .appendingPathComponent("state.unreadable-\(stamp).json")
+        try fileManager.moveItem(at: fileURL, to: quarantined)
+    }
+
+    var stateFileURL: URL { fileURL }
 }
 
 /// Recreatable artwork cache. Marked excluded from backup.

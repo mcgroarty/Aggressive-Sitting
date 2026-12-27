@@ -23,7 +23,7 @@ checked on that device.
 ## What the app does
 
 - Subscribe to one or more standard podcast RSS feeds, including optional
-  username and password for a feed.
+  username and password for a feed. Feeds and episode assets must use HTTPS.
 - Show feeds as the top-level menu. Opening a feed shows only that feed’s
   episodes, newest first, with title, length, date, and played status.
 - Play one episode at a time, with play/pause and scrubbing. Playback stops at
@@ -93,7 +93,8 @@ The app is native Swift with SwiftUI and Apple frameworks only.
    as JSON in Application Support so they are included in iCloud device
    backups.
 5. **Keychain** — optional feed credentials, stored as iCloud Keychain items
-   and sent only over HTTPS to the exact host of that feed.
+   and sent only over HTTPS to the exact host of that feed. Artwork is loaded
+   through the same credential-aware client.
 6. **Apple Health** — a mindful session written when an episode counts as
    listened, linked to local state by an app-generated identifier so the
    credit can be withdrawn later, including after a restore to a new iPhone.
@@ -121,8 +122,13 @@ xcodebuild test \
 ```
 
 GitHub Actions builds the app for a generic iOS device and runs the unit tests
-on an iPhone simulator. Dependabot watches GitHub Actions and Swift package
-manifests.
+on an iPhone simulator. The workflow runs on pull requests and on pushes to
+`main`, cancels superseded runs, and skips simulator diagnostic collection so
+a finished test run does not wait on `simctl diagnose`. Dependabot watches
+GitHub Actions and Swift package manifests.
+
+If Application Support cannot be opened, the app reports the failure and does
+not write listening state to temporary storage.
 
 ## Privacy
 

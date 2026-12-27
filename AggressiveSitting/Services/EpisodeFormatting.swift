@@ -13,7 +13,11 @@ enum EpisodeFormatting {
         guard let duration, duration.isFinite, duration > 0 else {
             return EpisodeMetadata.unknownLength
         }
-        let total = Int(duration.rounded())
+        // `Int(Double)` traps when the value is outside Int's range, even
+        // if the Double is finite. `Int(exactly:)` is the failable form.
+        guard let total = Int(exactly: duration.rounded()) else {
+            return EpisodeMetadata.unknownLength
+        }
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60

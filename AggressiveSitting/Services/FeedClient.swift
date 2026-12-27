@@ -13,6 +13,7 @@ protocol FeedFetching: AnyObject {
 
 enum FeedClientError: Error, Equatable {
     case insecureFeedURL
+    case insecureAssetURL
     case httpStatus(Int)
     case emptyResponse
 }
@@ -21,11 +22,9 @@ enum FeedClientError: Error, Equatable {
 /// using libcurl but integrated with the OS credential and ATS rules.
 final class FeedClient: FeedFetching {
     private let session: URLSession
-    private let parser: RSSParser
 
-    init(session: URLSession = .shared, parser: RSSParser = RSSParser()) {
+    init(session: URLSession = .shared) {
         self.session = session
-        self.parser = parser
     }
 
     func fetchFeed(url: URL, credentials: FeedCredentials?) async throws -> ParsedFeed {
@@ -33,10 +32,17 @@ final class FeedClient: FeedFetching {
             throw FeedClientError.insecureFeedURL
         }
         let data = try await fetchData(url: url, feedURL: url, credentials: credentials)
-        return try parser.parse(data: data)
+        // A fresh parser per document: `RSSParser` keeps mutable SAX state,
+        // so sharing one instance across overlapping refreshes would mix
+        // two feeds together. This is the same reason a C parser should
+        // not reuse a global context without a lock.
+        return try RSSParser().parse(data: data)
     }
 
     func fetchData(url: URL, feedURL: URL, credentials: FeedCredentials?) async throws -> Data {
+        guard CredentialPolicy.isHTTPSURL(url) else {
+            throw FeedClientError.insecureAssetURL
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("AggressiveSitting/1.0", forHTTPHeaderField: "User-Agent")

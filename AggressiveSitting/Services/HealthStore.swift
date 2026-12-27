@@ -65,17 +65,29 @@ final class HealthKitMindfulStore: HealthStoring {
 
     func deleteMindfulSession(id: UUID) async throws {
         try await requestAuthorization()
+        guard HKHealthStore.isHealthDataAvailable() else {
+            throw HealthStoreError.healthDataUnavailable
+        }
+
         let predicate = HKQuery.predicateForObjects(
             withMetadataKey: HKMetadataKeyExternalUUID,
             allowedValues: [id.uuidString]
         )
+        // A thrown query is ambiguous: keep the local association.
         let samples = try await querySamples(predicate: predicate)
-        guard !samples.isEmpty else {
-            // Already gone, or never written. Treat as success so a
-            // restored phone can still clear local played state.
+        if !samples.isEmpty {
+            try await store.delete(samples)
             return
         }
-        try await store.delete(samples)
+
+        // HealthKit hides read-authorization status. An empty result after
+        // sharing was denied is therefore ambiguous, so withdrawal fails
+        // and played state stays put. A successful empty query while
+        // sharing is authorized is treated as a genuine deletion, which
+        // lets a restore still clear played state when the sample is gone.
+        if store.authorizationStatus(for: mindfulType) != .sharingAuthorized {
+            throw HealthStoreError.notAuthorized
+        }
     }
 
     /// Wraps HealthKit's callback query in Swift concurrency.
@@ -104,9 +116,10 @@ final class HealthKitMindfulStore: HealthStoring {
 
 /// Test double that records credits in memory.
 final class MemoryHealthStore: HealthStoring {
-    private(set) var sessions: [UUID: TimeInterval] = [:]
+    var sessions: [UUID: TimeInterval] = [:]
     var authorizationError: Error?
     var saveError: Error?
+    var saveDelayNanoseconds: UInt64 = 0
 
     func requestAuthorization() async throws {
         if let authorizationError {
@@ -115,13 +128,21 @@ final class MemoryHealthStore: HealthStoring {
     }
 
     func saveMindfulSession(id: UUID, duration: TimeInterval, endedAt: Date) async throws {
+        if saveDelayNanoseconds > 0 {
+            try await Task.sleep(nanoseconds: saveDelayNanoseconds)
+        }
         if let saveError {
             throw saveError
         }
         sessions[id] = duration
     }
 
+    var deleteError: Error?
+
     func deleteMindfulSession(id: UUID) async throws {
+        if let deleteError {
+            throw deleteError
+        }
         sessions.removeValue(forKey: id)
     }
 }

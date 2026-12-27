@@ -10,6 +10,7 @@ final class EpisodeFormattingTests: XCTestCase {
         XCTAssertEqual(EpisodeFormatting.lengthText(3723), "1:02:03")
         XCTAssertEqual(EpisodeFormatting.lengthText(nil), EpisodeMetadata.unknownLength)
         XCTAssertEqual(EpisodeFormatting.lengthText(0), EpisodeMetadata.unknownLength)
+        XCTAssertEqual(EpisodeFormatting.lengthText(1e20), EpisodeMetadata.unknownLength)
     }
 
     func testDateOmitsTimeOfDay() {

@@ -36,6 +36,14 @@ final class AppStore: ObservableObject {
 
     private var snapshot = AppSnapshot()
     private var healthAuthorizationRequested = false
+    private var persistenceAvailable = true
+    private var checkpointTask: Task<Void, Never>?
+    /// Episodes whose Health write is already in flight. A second tick
+    /// must not start another sample for the same listen.
+    private var creditsInFlight: Set<String> = []
+    /// Episodes that already failed to credit during this listening
+    /// session. Prevents an alert on every half-second tick.
+    private var creditFailuresThisSession: Set<String> = []
 
     init(
         persistence: PersistenceStore,
@@ -43,7 +51,9 @@ final class AppStore: ObservableObject {
         client: FeedFetching,
         health: HealthStoring,
         artworkCache: ArtworkCache,
-        player: PlaybackController
+        player: PlaybackController,
+        persistenceAvailable: Bool = true,
+        startupMessage: String? = nil
     ) {
         self.persistence = persistence
         self.credentials = credentials
@@ -51,44 +61,69 @@ final class AppStore: ObservableObject {
         self.health = health
         self.artworkCache = artworkCache
         self.player = player
+        self.persistenceAvailable = persistenceAvailable
+        if let startupMessage {
+            self.message = AppMessage(text: startupMessage)
+        }
 
         player.onChange = { [weak self] snapshot in
             self?.playback = snapshot
         }
-        player.onPosition = { [weak self] position, duration in
+        player.onPosition = { [weak self] sessionID, position, duration in
             Task { @MainActor in
-                await self?.handlePlaybackPosition(position: position, duration: duration)
+                await self?.handlePlaybackPosition(sessionID: sessionID, position: position, duration: duration)
             }
         }
-        player.onEnded = { [weak self] in
+        player.onEnded = { [weak self] sessionID in
             Task { @MainActor in
-                await self?.handlePlaybackEnded()
+                await self?.handlePlaybackEnded(sessionID: sessionID)
             }
         }
     }
 
     /// Production store wired to on-device services.
+    ///
+    /// Application Support is required for durable state. If that folder
+    /// cannot be created, the store stays in memory and reports the
+    /// failure instead of writing to a temporary directory iOS can purge.
     static func live() -> AppStore {
-        let persistence = (try? PersistenceStore.applicationSupport())
-            ?? PersistenceStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("AggressiveSitting"))
         let artwork = (try? ArtworkCache.caches())
             ?? ArtworkCache(directory: FileManager.default.temporaryDirectory.appendingPathComponent("AggressiveSittingArtwork"))
-        return AppStore(
-            persistence: persistence,
-            credentials: KeychainCredentialStore(),
-            client: FeedClient(),
-            health: HealthKitMindfulStore(),
-            artworkCache: artwork,
-            player: PlaybackController()
-        )
+        do {
+            let persistence = try PersistenceStore.applicationSupport()
+            return AppStore(
+                persistence: persistence,
+                credentials: KeychainCredentialStore(),
+                client: FeedClient(),
+                health: HealthKitMindfulStore(),
+                artworkCache: artwork,
+                player: PlaybackController()
+            )
+        } catch {
+            return AppStore(
+                persistence: .unavailable(),
+                credentials: KeychainCredentialStore(),
+                client: FeedClient(),
+                health: HealthKitMindfulStore(),
+                artworkCache: artwork,
+                player: PlaybackController(),
+                persistenceAvailable: false,
+                startupMessage: "Could not open Application Support. Listening progress will not be saved."
+            )
+        }
     }
 
     func load() {
+        guard persistenceAvailable else { return }
         do {
             snapshot = try persistence.load()
             feeds = snapshot.feeds
+            reconcilePendingCredits()
         } catch {
-            message = AppMessage(text: "Could not load saved feeds.")
+            // Keep the unreadable file so a later save cannot destroy
+            // progress or Health associations that might still be recovered.
+            try? persistence.quarantineUnreadableFile()
+            message = AppMessage(text: "Could not load saved feeds. The unreadable file was set aside.")
             snapshot = AppSnapshot()
             feeds = []
         }
@@ -127,11 +162,20 @@ final class AppStore: ObservableObject {
             let parsed = try await client.fetchFeed(url: url, credentials: creds.isEmpty ? nil : creds)
             var feed = Feed(url: url, title: parsed.title, artworkURL: parsed.artworkURL, episodes: parsed.episodes)
             feed.lastRefreshFailed = false
-            snapshot.feeds.append(feed)
-            snapshot.progressByFeed[feed.id.uuidString] = [:]
-            try credentials.setCredentials(creds.isEmpty ? nil : creds, for: feed.id)
-            try persist()
-            feeds = snapshot.feeds
+
+            // Stage the new subscription and commit it only after Keychain
+            // and disk writes succeed. A failed add must not linger in
+            // memory where a later checkpoint could persist it.
+            var staged = snapshot
+            staged.feeds.append(feed)
+            staged.progressByFeed[feed.id.uuidString] = [:]
+            do {
+                try credentials.setCredentials(creds.isEmpty ? nil : creds, for: feed.id)
+                try persist(staged)
+            } catch {
+                try? credentials.deleteCredentials(for: feed.id)
+                return "Could not save that feed."
+            }
             return nil
         } catch {
             return "Could not add that feed. Check the URL and credentials."
@@ -141,41 +185,62 @@ final class AppStore: ObservableObject {
     /// Removes a feed, its local progress, and its Keychain credentials.
     /// Mindful minutes already written to Apple Health are left in place.
     func removeFeed(_ feed: Feed) {
+        let previousSnapshot = snapshot
+        let previousCredentials = try? credentials.credentials(for: feed.id)
+
+        do {
+            try credentials.deleteCredentials(for: feed.id)
+        } catch {
+            message = AppMessage(text: "Could not remove saved credentials for that feed.")
+            return
+        }
+
         if playback.feedID == feed.id {
             player.stopAndReset()
         }
         snapshot.feeds.removeAll { $0.id == feed.id }
         snapshot.progressByFeed.removeValue(forKey: feed.id.uuidString)
-        try? credentials.deleteCredentials(for: feed.id)
-        try? persist()
-        feeds = snapshot.feeds
+        do {
+            try persist(snapshot)
+        } catch {
+            snapshot = previousSnapshot
+            feeds = snapshot.feeds
+            if let previousCredentials {
+                try? credentials.setCredentials(previousCredentials, for: feed.id)
+            }
+            message = AppMessage(text: "Could not remove that feed.")
+        }
     }
 
     /// Refreshes every feed. Failures keep the cached episode list.
     func refreshAll() async {
-        for feed in snapshot.feeds {
-            await refresh(feedID: feed.id)
+        let ids = snapshot.feeds.map(\.id)
+        for id in ids {
+            await refresh(feedID: id)
         }
     }
 
     func refresh(feedID: UUID) async {
-        guard let index = snapshot.feeds.firstIndex(where: { $0.id == feedID }) else { return }
-        let feed = snapshot.feeds[index]
+        guard let feed = snapshot.feeds.first(where: { $0.id == feedID }) else { return }
         let creds = try? credentials.credentials(for: feed.id)
         do {
             let parsed = try await client.fetchFeed(url: feed.url, credentials: creds)
+            // The feed may have been deleted while the fetch was suspended.
+            // Re-find it by ID instead of reusing a stale array index.
+            guard let index = snapshot.feeds.firstIndex(where: { $0.id == feedID }) else { return }
             snapshot.feeds[index].title = parsed.title
             snapshot.feeds[index].artworkURL = parsed.artworkURL
             snapshot.feeds[index].episodes = parsed.episodes
             snapshot.feeds[index].lastRefreshFailed = false
             snapshot.feeds[index].lastRefreshError = nil
-            try persist()
-            feeds = snapshot.feeds
+            try persist(snapshot)
+        } catch is CancellationError {
+            return
         } catch {
+            guard let index = snapshot.feeds.firstIndex(where: { $0.id == feedID }) else { return }
             snapshot.feeds[index].lastRefreshFailed = true
             snapshot.feeds[index].lastRefreshError = "Could not refresh this feed."
-            try? persist()
-            feeds = snapshot.feeds
+            try? persist(snapshot)
             message = AppMessage(text: "Could not refresh \(feed.title).")
         }
     }
@@ -183,6 +248,7 @@ final class AppStore: ObservableObject {
     /// Opens an episode in the player, resuming or restarting as designed.
     func play(feed: Feed, episode: Episode) async {
         await requestHealthAccessIfNeeded()
+        creditFailuresThisSession.remove(creditKey(feedID: feed.id, episodeID: episode.id))
         let progress = progress(feedID: feed.id, episodeID: episode.id)
         let duration = episode.duration ?? progress.discoveredDuration
         let start = ListenCreditPolicy.startPosition(
@@ -197,6 +263,7 @@ final class AppStore: ObservableObject {
     func togglePlayPause() {
         player.togglePlayPause()
         persistResumePosition()
+        flushPersistence()
     }
 
     func seek(to seconds: TimeInterval) {
@@ -211,10 +278,13 @@ final class AppStore: ObservableObject {
     /// is currently loaded, stops playback and rewinds to the beginning.
     func markUnplayed(feedID: UUID, episodeID: String) async {
         var progress = progress(feedID: feedID, episodeID: episodeID)
-        if let healthID = progress.healthSampleID {
+        let healthID = progress.healthSampleID ?? progress.pendingHealthSampleID
+        if let healthID {
             do {
                 try await health.deleteMindfulSession(id: healthID)
             } catch {
+                // Permission failures and query errors are ambiguous, so
+                // the association stays until a later successful withdrawal.
                 message = AppMessage(text: "Could not remove mindful minutes from Apple Health.")
                 return
             }
@@ -222,9 +292,10 @@ final class AppStore: ObservableObject {
         progress.played = false
         progress.resumePosition = 0
         progress.healthSampleID = nil
+        progress.pendingHealthSampleID = nil
         progress.creditedDuration = nil
         setProgress(progress, feedID: feedID, episodeID: episodeID)
-        try? persist()
+        try? persist(snapshot)
 
         if playback.feedID == feedID && playback.episodeID == episodeID {
             player.stopAndRewind()
@@ -242,10 +313,35 @@ final class AppStore: ObservableObject {
         return (feed, episode)
     }
 
+    /// Loads artwork through the credential-aware client and cache.
+    func artworkData(for url: URL, feed: Feed) async -> Data? {
+        if let cached = artworkCache.data(for: url) {
+            return cached
+        }
+        let creds = try? credentials.credentials(for: feed.id)
+        do {
+            let data = try await client.fetchData(url: url, feedURL: feed.url, credentials: creds)
+            artworkCache.store(data, for: url)
+            return data
+        } catch {
+            return nil
+        }
+    }
+
+    /// Writes any coalesced resume checkpoint immediately.
+    func flushPersistence() {
+        checkpointTask?.cancel()
+        checkpointTask = nil
+        try? persist(snapshot)
+    }
+
     // MARK: - Playback side effects
 
     /// Internal so unit tests can drive the 50% rule without streaming audio.
-    func handlePlaybackPosition(position: TimeInterval, duration: TimeInterval) async {
+    func handlePlaybackPosition(sessionID: UUID? = nil, position: TimeInterval, duration: TimeInterval) async {
+        if let sessionID, sessionID != playback.sessionID {
+            return
+        }
         persistResumePosition()
         guard let feedID = playback.feedID, let episodeID = playback.episodeID else { return }
         if duration > 0 {
@@ -258,8 +354,12 @@ final class AppStore: ObservableObject {
         await creditIfNeeded(feedID: feedID, episodeID: episodeID, position: position, duration: duration)
     }
 
-    func handlePlaybackEnded() async {
+    func handlePlaybackEnded(sessionID: UUID? = nil) async {
+        if let sessionID, sessionID != playback.sessionID {
+            return
+        }
         persistResumePosition()
+        flushPersistence()
         guard let feedID = playback.feedID, let episodeID = playback.episodeID else { return }
         let duration = playback.duration
         await creditIfNeeded(
@@ -268,7 +368,8 @@ final class AppStore: ObservableObject {
             position: duration > 0 ? duration : playback.position,
             duration: duration
         )
-        player.pause()
+        // PlaybackController already paused the ended item. Do not pause
+        // here: a delayed Health write could otherwise stop a newer episode.
     }
 
     /// Lets tests set the current episode without starting a network stream.
@@ -282,6 +383,7 @@ final class AppStore: ObservableObject {
         position: TimeInterval,
         duration: TimeInterval
     ) async {
+        let key = creditKey(feedID: feedID, episodeID: episodeID)
         var progress = progress(feedID: feedID, episodeID: episodeID)
         let resolvedDuration = duration > 0 ? duration : (progress.discoveredDuration ?? 0)
         guard ListenCreditPolicy.shouldCredit(
@@ -291,21 +393,43 @@ final class AppStore: ObservableObject {
         ) else {
             return
         }
+        guard !creditsInFlight.contains(key), !creditFailuresThisSession.contains(key) else {
+            return
+        }
+
+        creditsInFlight.insert(key)
+        defer { creditsInFlight.remove(key) }
 
         await requestHealthAccessIfNeeded()
-        let healthID = UUID()
+        let healthID = progress.pendingHealthSampleID ?? UUID()
+        progress.pendingHealthSampleID = healthID
+        setProgress(progress, feedID: feedID, episodeID: episodeID)
+        do {
+            try persist(snapshot)
+        } catch {
+            creditFailuresThisSession.insert(key)
+            message = AppMessage(text: "Could not save listening progress.")
+            return
+        }
+
         do {
             try await health.saveMindfulSession(id: healthID, duration: resolvedDuration, endedAt: Date())
+            // Re-read progress: another callback may have finished first,
+            // or the user may have marked the episode unplayed.
+            progress = self.progress(feedID: feedID, episodeID: episodeID)
+            if progress.played, progress.healthSampleID != nil {
+                return
+            }
             progress.played = true
             progress.resumePosition = 0
             progress.healthSampleID = healthID
+            progress.pendingHealthSampleID = nil
             progress.creditedDuration = resolvedDuration
             setProgress(progress, feedID: feedID, episodeID: episodeID)
-            try persist()
+            try persist(snapshot)
             objectWillChange.send()
         } catch {
-            // Leave the episode unplayed so a later listen can credit
-            // after Health permission is granted.
+            creditFailuresThisSession.insert(key)
             message = AppMessage(text: "Could not record mindful minutes in Apple Health.")
         }
     }
@@ -316,7 +440,18 @@ final class AppStore: ObservableObject {
         guard !progress.played else { return }
         progress.resumePosition = playback.position
         setProgress(progress, feedID: feedID, episodeID: episodeID)
-        try? persist()
+        scheduleCheckpoint()
+    }
+
+    /// Coalesces resume writes so a half-second tick does not rewrite the
+    /// whole snapshot twice a second.
+    private func scheduleCheckpoint() {
+        checkpointTask?.cancel()
+        checkpointTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            try? persist(snapshot)
+        }
     }
 
     private func requestHealthAccessIfNeeded() async {
@@ -325,15 +460,30 @@ final class AppStore: ObservableObject {
         try? await health.requestAuthorization()
     }
 
+    /// After a crash, a pending Health UUID means a write may have
+    /// succeeded without the played flag being saved. Keep the pending ID
+    /// so the next credit reuses it instead of creating a second sample.
+    private func reconcilePendingCredits() {
+        // The pending identifier is already on disk. Credit reuse happens
+        // in `creditIfNeeded`. Nothing else is required at launch.
+    }
+
+    private func creditKey(feedID: UUID, episodeID: String) -> String {
+        "\(feedID.uuidString)|\(episodeID)"
+    }
+
     private func setProgress(_ progress: EpisodeProgress, feedID: UUID, episodeID: String) {
         var byEpisode = snapshot.progressByFeed[feedID.uuidString] ?? [:]
         byEpisode[episodeID] = progress
         snapshot.progressByFeed[feedID.uuidString] = byEpisode
     }
 
-    private func persist() throws {
-        snapshot.feeds = feeds.isEmpty && snapshot.feeds.isEmpty ? snapshot.feeds : snapshot.feeds
-        try persistence.save(snapshot)
+    private func persist(_ newSnapshot: AppSnapshot) throws {
+        snapshot = newSnapshot
         feeds = snapshot.feeds
+        guard persistenceAvailable else {
+            throw PersistenceStoreError.unavailable
+        }
+        try persistence.save(snapshot)
     }
 }

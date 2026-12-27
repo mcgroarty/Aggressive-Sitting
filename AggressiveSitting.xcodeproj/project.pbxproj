@@ -15,6 +15,7 @@
 		1B8D406CA33492292F3994C9 /* AppStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BF7FBB590922853ABC7B696 /* AppStoreTests.swift */; };
 		3B03AC467E62845D7F6DFA2F /* EpisodeProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5F655256EF71BAC33F2A60 /* EpisodeProgress.swift */; };
 		405A4FF0E5379A4BBDD67E35 /* PlaybackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62CBE884FD10A716B9DE17A1 /* PlaybackController.swift */; };
+		4327CDB45C14CBA41DF99474 /* ReviewFixTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEF9D11DCC4F4F4395E54C13 /* ReviewFixTests.swift */; };
 		48BA278F194640CDDBFE2CC9 /* RSSParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A0C4DE29D4AFA65982A4778 /* RSSParser.swift */; };
 		50E0F7612B2AD9379233F455 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51BE8C9821200E6D2D3D9645 /* RootView.swift */; };
 		5167AC283DF3A65C4E7743F6 /* sample-feed.xml in Resources */ = {isa = PBXBuildFile; fileRef = 665B863F3F37B46994694D1A /* sample-feed.xml */; };
@@ -73,6 +74,7 @@
 		91787C3873FFD336DAE928B4 /* PlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerView.swift; sourceTree = "<group>"; };
 		91D305F711DA3324E7506266 /* RSSParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RSSParserTests.swift; sourceTree = "<group>"; };
 		A788BEFDCC7200B735374D8A /* EpisodeFormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EpisodeFormattingTests.swift; sourceTree = "<group>"; };
+		CEF9D11DCC4F4F4395E54C13 /* ReviewFixTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewFixTests.swift; sourceTree = "<group>"; };
 		E523B69802DAF6C50EDFC0A3 /* AggressiveSittingTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AggressiveSittingTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		ED04319A06FDA384016282BE /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
 		F23EF0EF4487C4334A533ACB /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>"; };
@@ -106,6 +108,7 @@
 				A788BEFDCC7200B735374D8A /* EpisodeFormattingTests.swift */,
 				14F70EDDAECC03E2F1389471 /* ListenCreditPolicyTests.swift */,
 				26DB0FC8FCCA521A81E9E396 /* PersistenceStoreTests.swift */,
+				CEF9D11DCC4F4F4395E54C13 /* ReviewFixTests.swift */,
 				91D305F711DA3324E7506266 /* RSSParserTests.swift */,
 				C17E68737185E1CBBDD56C09 /* Fixtures */,
 			);
@@ -305,6 +308,7 @@
 				E96BBEAF41A5703F96465526 /* ListenCreditPolicyTests.swift in Sources */,
 				FB6E30986F9C5CA1CEBE7136 /* PersistenceStoreTests.swift in Sources */,
 				15DD9A9D887AD9EAE4E1D0B3 /* RSSParserTests.swift in Sources */,
+				4327CDB45C14CBA41DF99474 /* ReviewFixTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -78,8 +78,13 @@ A feed is a standard podcast RSS feed. The app may subscribe to one or more
 feeds.
 
 The add-feed sheet asks for an HTTPS URL and optional username and password.
-HTTP URLs are rejected. Duplicate URLs are rejected. The app fetches the RSS
-document before saving the feed.
+HTTP URLs are rejected. URLs that embed a username or password are rejected so
+credentials cannot be saved in Application Support. Duplicate URLs are
+rejected. The app fetches the RSS document before saving the feed.
+
+Feed documents, artwork, and episode audio must use HTTPS. HTTP, FTP, file,
+and other schemes are rejected. The app does not add App Transport Security
+exceptions for media.
 
 ### Optional credentials
 
@@ -138,7 +143,12 @@ Credit is based on intent to listen, not on uninterrupted playback:
 
 The Health permission prompt appears the first time the user starts playing an
 episode. If Health writing fails, the episode stays unplayed so a later listen
-can credit after permission is granted.
+can credit after permission is granted. The failure is shown once per
+listening session rather than on every playback tick.
+
+A pending Health identifier is saved before the Health write so a crash
+cannot leave an untracked sample. Concurrent playback callbacks credit an
+episode only once.
 
 If the RSS item has no duration, the app uses the duration reported by the
 audio stream once it is known. Until a duration is known, the episode cannot
@@ -169,6 +179,12 @@ targets the correct record.
 If the currently playing episode is marked unplayed, stop playback and reset
 that episode to the beginning.
 
+If Health withdrawal fails because of permissions or a query error, the
+played state and Health association stay in place. If Health sharing is
+authorized and a successful query finds no matching sample, the sample is
+treated as genuinely deleted and played state can be cleared, including
+after a restore.
+
 ## Persistence and device transfer
 
 All persistent app state must transfer successfully to a new iPhone.
@@ -176,7 +192,9 @@ All persistent app state must transfer successfully to a new iPhone.
 Application Support data and feed credentials use different transfer paths:
 
 - Store persistent app state other than credentials in Application Support, and
-  include that state in iCloud device backups.
+  include that state in iCloud device backups. If Application Support cannot
+  be opened, the app does not fall back to temporary storage.
+- If `state.json` cannot be read, move it aside instead of overwriting it.
 - Only recreatable caches, such as artwork, may be excluded from backup.
 - Store feed credentials in the Keychain as iCloud Keychain items. Those items
   transfer through iCloud Keychain synchronization, which is independent of
@@ -276,7 +294,13 @@ These items were open before implementation and are now decided:
   refresh keeps the cached episode list.
 - Handling of episodes that lack a duration, date, or title: show
   “Untitled episode”, “Unknown length”, or “Unknown date”. Skip items with no
-  audio enclosure. Fill in duration from the stream when the feed omitted it.
+  HTTPS audio enclosure. Fill in duration from the stream when the feed
+  omitted it. Overflowing or out-of-range durations are treated as unknown.
+- Transport policy: HTTPS only for feeds and assets. No App Transport
+  Security exceptions.
+- Missing Health sample on withdrawal: keep the association when the result
+  is ambiguous because of permissions or errors; clear played state when an
+  authorized successful query finds no sample.
 - Calendar and time zone for the date shown on an episode: the device’s current
   calendar and time zone. The time of day is never shown.
 - Health permission prompt timing: the first time the user starts playing an

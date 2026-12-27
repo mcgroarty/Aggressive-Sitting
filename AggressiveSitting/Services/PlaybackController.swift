@@ -19,6 +19,9 @@ struct PlaybackSnapshot: Equatable {
     var position: TimeInterval
     var duration: TimeInterval
     var artworkURL: URL?
+    /// Identifies this playback session so late callbacks cannot update a
+    /// newer episode. Similar to tagging work with a generation counter.
+    var sessionID: UUID
 
     static let idle = PlaybackSnapshot(
         feedID: nil,
@@ -27,8 +30,29 @@ struct PlaybackSnapshot: Equatable {
         isPlaying: false,
         position: 0,
         duration: 0,
-        artworkURL: nil
+        artworkURL: nil,
+        sessionID: UUID()
     )
+
+    init(
+        feedID: UUID?,
+        episodeID: String?,
+        title: String,
+        isPlaying: Bool,
+        position: TimeInterval,
+        duration: TimeInterval,
+        artworkURL: URL?,
+        sessionID: UUID = UUID()
+    ) {
+        self.feedID = feedID
+        self.episodeID = episodeID
+        self.title = title
+        self.isPlaying = isPlaying
+        self.position = position
+        self.duration = duration
+        self.artworkURL = artworkURL
+        self.sessionID = sessionID
+    }
 }
 
 /// Owns the single `AVPlayer` used by the app.
@@ -42,10 +66,11 @@ final class PlaybackController: NSObject {
     var onChange: ((PlaybackSnapshot) -> Void)?
 
     /// Called when the playhead reaches or passes a time. Used for the 50% rule.
-    var onPosition: ((TimeInterval, TimeInterval) -> Void)?
+    /// The UUID is the playback session that produced the event.
+    var onPosition: ((UUID, TimeInterval, TimeInterval) -> Void)?
 
     /// Called when the current item plays to its end.
-    var onEnded: (() -> Void)?
+    var onEnded: ((UUID) -> Void)?
 
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -53,6 +78,11 @@ final class PlaybackController: NSObject {
     private var snapshot = PlaybackSnapshot.idle
     private var feedURL: URL?
     private var credentials: FeedCredentials?
+    /// Requested transport state, separate from buffering. The Play button
+    /// follows this intent so a stall does not look like a pause.
+    private var wantsToPlay = false
+    private var didReachEnd = false
+    private var sessionID = UUID()
 
     override init() {
         super.init()
@@ -83,6 +113,10 @@ final class PlaybackController: NSObject {
     ) {
         self.feedURL = feed.url
         self.credentials = credentials
+        sessionID = UUID()
+        wantsToPlay = true
+        didReachEnd = false
+        activateAudioSession()
 
         let asset = makeAsset(for: episode.audioURL, feedURL: feed.url, credentials: credentials)
         let item = AVPlayerItem(asset: asset)
@@ -96,23 +130,34 @@ final class PlaybackController: NSObject {
             isPlaying: true,
             position: max(0, startAt),
             duration: episode.duration ?? 0,
-            artworkURL: episode.artworkURL ?? feed.artworkURL
+            artworkURL: episode.artworkURL ?? feed.artworkURL,
+            sessionID: sessionID
         )
         publish()
 
         let start = CMTime(seconds: max(0, startAt), preferredTimescale: 600)
-        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        let expectedItem = item
+        let expectedSession = sessionID
+        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
-                self?.player.play()
-                self?.snapshot.isPlaying = true
-                self?.publish()
-                self?.updateNowPlaying()
+                guard let self else { return }
+                // Ignore a cancelled seek or a completion that belongs to
+                // an item the user already replaced.
+                guard finished, self.player.currentItem === expectedItem, self.sessionID == expectedSession else {
+                    return
+                }
+                guard self.wantsToPlay else { return }
+                self.player.play()
+                self.snapshot.isPlaying = true
+                self.publish()
+                self.updateNowPlaying()
             }
         }
         updateNowPlaying()
     }
 
     func pause() {
+        wantsToPlay = false
         player.pause()
         snapshot.isPlaying = false
         snapshot.position = currentSeconds()
@@ -122,6 +167,14 @@ final class PlaybackController: NSObject {
 
     func resume() {
         guard snapshot.episodeID != nil else { return }
+        activateAudioSession()
+        wantsToPlay = true
+        // After the item ends, AVPlayer stays parked at the duration.
+        // Play must rewind or the completed episode cannot restart.
+        if didReachEnd || isParkedAtEnd() {
+            didReachEnd = false
+            seek(to: 0)
+        }
         player.play()
         snapshot.isPlaying = true
         publish()
@@ -129,7 +182,7 @@ final class PlaybackController: NSObject {
     }
 
     func togglePlayPause() {
-        if snapshot.isPlaying {
+        if wantsToPlay {
             pause()
         } else {
             resume()
@@ -147,12 +200,21 @@ final class PlaybackController: NSObject {
             clamped = max(0, seconds)
         }
         let time = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        let expectedItem = player.currentItem
+        let expectedSession = sessionID
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
-                self?.snapshot.position = clamped
-                self?.publish()
-                self?.updateNowPlaying()
-                self?.reportPosition()
+                guard let self else { return }
+                guard finished, self.player.currentItem === expectedItem, self.sessionID == expectedSession else {
+                    return
+                }
+                // Report the actual playhead, not the requested time, so a
+                // cancelled or incomplete seek cannot credit a position
+                // that was never reached.
+                self.snapshot.position = self.currentSeconds()
+                self.publish()
+                self.updateNowPlaying()
+                self.reportPosition()
             }
         }
     }
@@ -163,6 +225,9 @@ final class PlaybackController: NSObject {
 
     /// Stops playback and clears the current item.
     func stopAndReset() {
+        wantsToPlay = false
+        didReachEnd = false
+        sessionID = UUID()
         player.pause()
         player.replaceCurrentItem(with: nil)
         snapshot = .idle
@@ -175,6 +240,12 @@ final class PlaybackController: NSObject {
     /// Stops and rewinds the current episode to the beginning without
     /// unloading it. Used when the playing episode is marked unplayed.
     func stopAndRewind() {
+        wantsToPlay = false
+        didReachEnd = false
+        // Invalidate in-flight callbacks from before the rewind so a late
+        // position cannot re-credit the episode that was just withdrawn.
+        sessionID = UUID()
+        snapshot.sessionID = sessionID
         player.pause()
         snapshot.isPlaying = false
         snapshot.position = 0
@@ -190,9 +261,14 @@ final class PlaybackController: NSObject {
     private func configureAudioSession() {
         // `.playback` keeps audio going when the screen locks and opts
         // the app into the background-audio behavior declared in Info.plist.
+        // Activation waits until play or resume so merely opening the app
+        // does not interrupt another app's audio.
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .spokenAudio, options: [])
-        try? session.setActive(true)
+    }
+
+    private func activateAudioSession() {
+        try? AVAudioSession.sharedInstance().setActive(true)
     }
 
     private func configureRemoteCommands() {
@@ -245,13 +321,17 @@ final class PlaybackController: NSObject {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
+        let expectedSession = sessionID
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.handleEnded()
+                guard let self, self.sessionID == expectedSession, self.player.currentItem === item else {
+                    return
+                }
+                self.handleEnded()
             }
         }
     }
@@ -263,7 +343,7 @@ final class PlaybackController: NSObject {
         if duration > 0 {
             snapshot.duration = duration
         }
-        snapshot.isPlaying = player.timeControlStatus == .playing
+        snapshot.isPlaying = wantsToPlay
         publish()
         updateNowPlaying()
         reportPosition()
@@ -273,15 +353,17 @@ final class PlaybackController: NSObject {
         let duration = resolvedDuration()
         snapshot.position = duration > 0 ? duration : snapshot.position
         snapshot.isPlaying = false
+        wantsToPlay = false
+        didReachEnd = true
         player.pause()
         publish()
         updateNowPlaying()
         reportPosition()
-        onEnded?()
+        onEnded?(sessionID)
     }
 
     private func reportPosition() {
-        onPosition?(snapshot.position, resolvedDuration())
+        onPosition?(sessionID, snapshot.position, resolvedDuration())
     }
 
     private func publish() {
@@ -298,6 +380,12 @@ final class PlaybackController: NSObject {
             return itemDuration
         }
         return snapshot.duration
+    }
+
+    private func isParkedAtEnd() -> Bool {
+        let duration = resolvedDuration()
+        guard duration > 0 else { return false }
+        return currentSeconds() >= duration - 0.25
     }
 
     /// Builds an asset, attaching credentials only for same-host HTTPS audio.

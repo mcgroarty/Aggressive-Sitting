@@ -26,18 +26,25 @@ struct EpisodeProgress: Codable, Equatable {
     /// Full episode length credited to Apple Health, in seconds.
     var creditedDuration: TimeInterval?
 
+    /// Identifier reserved before the Health write. If the app dies after
+    /// Health accepts the sample but before `played` is saved, relaunch
+    /// can reuse this UUID instead of writing a second credit.
+    var pendingHealthSampleID: UUID?
+
     init(
         played: Bool = false,
         resumePosition: TimeInterval = 0,
         discoveredDuration: TimeInterval? = nil,
         healthSampleID: UUID? = nil,
-        creditedDuration: TimeInterval? = nil
+        creditedDuration: TimeInterval? = nil,
+        pendingHealthSampleID: UUID? = nil
     ) {
         self.played = played
         self.resumePosition = resumePosition
         self.discoveredDuration = discoveredDuration
         self.healthSampleID = healthSampleID
         self.creditedDuration = creditedDuration
+        self.pendingHealthSampleID = pendingHealthSampleID
     }
 }
 

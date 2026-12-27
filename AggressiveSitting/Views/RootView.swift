@@ -7,6 +7,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var path = NavigationPath()
     @State private var showingPlayer = false
 
@@ -16,6 +17,11 @@ struct RootView: View {
                 .navigationDestination(for: UUID.self) { feedID in
                     EpisodeListView(feedID: feedID, showingPlayer: $showingPlayer)
                 }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                store.flushPersistence()
+            }
         }
         .sheet(isPresented: $showingPlayer) {
             PlayerView()

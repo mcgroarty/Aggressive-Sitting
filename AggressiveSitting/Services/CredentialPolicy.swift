@@ -9,8 +9,20 @@ import Foundation
 
 /// Rules for attaching optional feed credentials to a network request.
 enum CredentialPolicy {
-    /// True when `url` is an HTTPS URL with a host.
+    /// True when `url` is an HTTPS URL with a host and no embedded userinfo.
+    ///
+    /// Userinfo such as `https://listener:secret@feeds.example.com/show.xml`
+    /// is rejected so a password cannot be saved in Application Support.
+    /// Credentials belong only in the separate username and password fields.
     static func isAllowedFeedURL(_ url: URL) -> Bool {
+        isHTTPSURL(url) && url.user == nil && url.password == nil
+    }
+
+    /// True when `url` is HTTPS with a nonempty host.
+    ///
+    /// Feed documents, artwork, and episode audio all use this rule. The
+    /// app does not add App Transport Security exceptions for HTTP media.
+    static func isHTTPSURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "https" else {
             return false
         }
@@ -27,7 +39,7 @@ enum CredentialPolicy {
     /// not match: `cdn.example.com` is not `example.com`. Ports are
     /// ignored because the design talks about the host, not the origin.
     static func shouldSendCredentials(feedURL: URL, assetURL: URL) -> Bool {
-        guard isAllowedFeedURL(feedURL), isAllowedFeedURL(assetURL) else {
+        guard isAllowedFeedURL(feedURL), isHTTPSURL(assetURL) else {
             return false
         }
         guard

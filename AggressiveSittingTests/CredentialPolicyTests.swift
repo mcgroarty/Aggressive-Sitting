@@ -50,4 +50,16 @@ final class CredentialPolicyTests: XCTestCase {
         let header = CredentialPolicy.basicAuthorizationHeader(username: "listener", password: "secret")
         XCTAssertEqual(header, "Basic bGlzdGVuZXI6c2VjcmV0")
     }
+
+    func testFeedURLWithUserinfoIsRejected() {
+        let url = URL(string: "https://listener:secret@feeds.example.com/show.xml")!
+        XCTAssertFalse(CredentialPolicy.isAllowedFeedURL(url))
+    }
+
+    func testNonHTTPSAssetURLsAreRejected() {
+        XCTAssertFalse(CredentialPolicy.isHTTPSURL(URL(string: "http://feeds.example.com/art.png")!))
+        XCTAssertFalse(CredentialPolicy.isHTTPSURL(URL(string: "ftp://feeds.example.com/art.png")!))
+        XCTAssertFalse(CredentialPolicy.isHTTPSURL(URL(string: "file:///tmp/art.png")!))
+        XCTAssertTrue(CredentialPolicy.isHTTPSURL(URL(string: "https://feeds.example.com/art.png")!))
+    }
 }
