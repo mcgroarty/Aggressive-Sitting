@@ -21,6 +21,9 @@ final class PersistenceStore {
     private let fileURL: URL
     private let fileManager: FileManager
     private let available: Bool
+    /// Test hook: when set, `save` throws after this many successful writes.
+    var successfulSaveLimit: Int?
+    private var successfulSaves = 0
 
     /// Serial queue so snapshot writes do not run on the UI actor.
     /// A serial queue is the GCD equivalent of a mutex-protected worker.
@@ -70,6 +73,9 @@ final class PersistenceStore {
 
     func save(_ snapshot: AppSnapshot) throws {
         guard available else { throw PersistenceStoreError.unavailable }
+        if let successfulSaveLimit, successfulSaves >= successfulSaveLimit {
+            throw PersistenceStoreError.unavailable
+        }
         try ioQueue.sync {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -79,6 +85,7 @@ final class PersistenceStore {
             // the previous snapshot. This is similar to write-then-rename.
             try data.write(to: fileURL, options: [.atomic])
         }
+        successfulSaves += 1
     }
 
     /// Moves an unreadable `state.json` aside so a later save cannot

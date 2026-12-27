@@ -98,6 +98,9 @@ The app is native Swift with SwiftUI and Apple frameworks only.
 6. **Apple Health** — a mindful session written when an episode counts as
    listened, linked to local state by an app-generated identifier so the
    credit can be withdrawn later, including after a restore to a new iPhone.
+   Retries of the same award reuse that identifier as a HealthKit sync
+   identifier so a crash between the Health write and the local commit
+   cannot create a second sample.
 
 `AppStore` is the coordinator the screens observe. `PlaybackController` owns
 the single `AVPlayer`. `ListenCreditPolicy` and `CredentialPolicy` hold the

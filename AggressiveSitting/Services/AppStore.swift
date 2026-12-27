@@ -426,7 +426,20 @@ final class AppStore: ObservableObject {
             progress.pendingHealthSampleID = nil
             progress.creditedDuration = resolvedDuration
             setProgress(progress, feedID: feedID, episodeID: episodeID)
-            try persist(snapshot)
+            do {
+                try persist(snapshot)
+            } catch {
+                // Health already has the sample. Keep the pending ID so a
+                // later retry reuses the same award instead of writing a
+                // second session, and leave the episode unplayed until the
+                // local commit succeeds.
+                progress.played = false
+                progress.healthSampleID = nil
+                progress.pendingHealthSampleID = healthID
+                progress.creditedDuration = nil
+                setProgress(progress, feedID: feedID, episodeID: episodeID)
+                throw error
+            }
             objectWillChange.send()
         } catch {
             creditFailuresThisSession.insert(key)

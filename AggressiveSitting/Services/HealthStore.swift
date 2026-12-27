@@ -57,7 +57,15 @@ final class HealthKitMindfulStore: HealthStoring {
             start: start,
             end: endedAt,
             metadata: [
-                HKMetadataKeyExternalUUID: id.uuidString
+                // ExternalUUID labels the sample for withdrawal. HealthKit
+                // does not treat that key as unique, so a retry could write
+                // a second session with the same label.
+                HKMetadataKeyExternalUUID: id.uuidString,
+                // SyncIdentifier plus a stable version makes a retry of the
+                // same award replace or ignore the existing sample instead
+                // of inserting a duplicate. Both keys must be set together.
+                HKMetadataKeySyncIdentifier: id.uuidString,
+                HKMetadataKeySyncVersion: 1
             ]
         )
         try await store.save(sample)
@@ -114,12 +122,31 @@ final class HealthKitMindfulStore: HealthStoring {
     }
 }
 
-/// Test double that records credits in memory.
+/// One in-memory mindful session. HealthKit can store more than one sample
+/// with the same ExternalUUID, so the fake keeps a list rather than a
+/// dictionary keyed by that label.
+struct MemoryMindfulSample: Equatable {
+    var externalUUID: UUID
+    var syncIdentifier: String
+    var syncVersion: Int
+    var duration: TimeInterval
+}
+
+/// Test double that records credits in memory and applies the same
+/// sync-identifier rule HealthKit uses: a retry with the same identifier
+/// and version does not insert a second sample.
 final class MemoryHealthStore: HealthStoring {
-    var sessions: [UUID: TimeInterval] = [:]
+    var samples: [MemoryMindfulSample] = []
     var authorizationError: Error?
     var saveError: Error?
     var saveDelayNanoseconds: UInt64 = 0
+    var deleteError: Error?
+
+    /// Compatibility view used by older assertions. Prefer `samples` when
+    /// checking that a retry did not create a duplicate.
+    var sessions: [UUID: TimeInterval] {
+        Dictionary(samples.map { ($0.externalUUID, $0.duration) }, uniquingKeysWith: { _, latest in latest })
+    }
 
     func requestAuthorization() async throws {
         if let authorizationError {
@@ -134,15 +161,31 @@ final class MemoryHealthStore: HealthStoring {
         if let saveError {
             throw saveError
         }
-        sessions[id] = duration
+        let incoming = MemoryMindfulSample(
+            externalUUID: id,
+            syncIdentifier: id.uuidString,
+            syncVersion: 1,
+            duration: duration
+        )
+        if let index = samples.firstIndex(where: { $0.syncIdentifier == incoming.syncIdentifier }) {
+            // Same identifier and version: HealthKit ignores the retry.
+            // A higher version would replace the existing sample.
+            if incoming.syncVersion > samples[index].syncVersion {
+                samples[index] = incoming
+            }
+            return
+        }
+        samples.append(incoming)
     }
-
-    var deleteError: Error?
 
     func deleteMindfulSession(id: UUID) async throws {
         if let deleteError {
             throw deleteError
         }
-        sessions.removeValue(forKey: id)
+        samples.removeAll { $0.externalUUID == id }
+    }
+
+    func removeAllSamples() {
+        samples.removeAll()
     }
 }

@@ -148,7 +148,10 @@ listening session rather than on every playback tick.
 
 A pending Health identifier is saved before the Health write so a crash
 cannot leave an untracked sample. Concurrent playback callbacks credit an
-episode only once.
+episode only once. The same identifier is written as both
+`HKMetadataKeyExternalUUID` and `HKMetadataKeySyncIdentifier`, with a stable
+sync version of 1, so a retry of the same award does not create a second
+mindful session. Withdrawal still looks the sample up by ExternalUUID.
 
 If the RSS item has no duration, the app uses the duration reported by the
 audio stream once it is known. Until a duration is known, the episode cannot

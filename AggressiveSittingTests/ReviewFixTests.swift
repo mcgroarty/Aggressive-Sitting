@@ -95,7 +95,7 @@ final class ReviewFixTests: XCTestCase {
         await env.store.handlePlaybackPosition(sessionID: staleSession, position: 60, duration: 100)
 
         XCTAssertFalse(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
-        XCTAssertTrue(env.health.sessions.isEmpty)
+        XCTAssertTrue(env.health.samples.isEmpty)
     }
 
     func testConcurrentCreditsWriteOneHealthSample() async throws {
@@ -122,7 +122,7 @@ final class ReviewFixTests: XCTestCase {
         async let second: Void = env.store.handlePlaybackPosition(position: 61, duration: 100)
         _ = await (first, second)
 
-        XCTAssertEqual(env.health.sessions.count, 1)
+        XCTAssertEqual(env.health.samples.count, 1)
         XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
     }
 
@@ -179,7 +179,7 @@ final class ReviewFixTests: XCTestCase {
         await env.store.markUnplayed(feedID: feed.id, episodeID: episode.id)
 
         XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
-        XCTAssertEqual(env.health.sessions.count, 1)
+        XCTAssertEqual(env.health.samples.count, 1)
     }
 
     func testMarkUnplayedClearsStateWhenHealthSampleIsAlreadyGone() async throws {
@@ -201,11 +201,64 @@ final class ReviewFixTests: XCTestCase {
             )
         )
         await env.store.handlePlaybackPosition(position: 60, duration: 100)
-        env.health.sessions.removeAll()
+        env.health.removeAllSamples()
 
         await env.store.markUnplayed(feedID: feed.id, episodeID: episode.id)
 
         XCTAssertFalse(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
+    }
+
+    func testRetryAfterHealthSaveWithoutLocalCommitKeepsOneSample() async throws {
+        let env = try makeEnvironment()
+        env.client.result = sampleParsedFeed()
+        _ = await env.store.addFeed(urlString: "https://feeds.example.com/show.xml", username: "", password: "")
+        let feed = try XCTUnwrap(env.store.feeds.first)
+        let episode = try XCTUnwrap(feed.episodes.first)
+
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil
+            )
+        )
+
+        // addFeed already saved once. Allow the pending-ID checkpoint, then
+        // fail the later commit that would mark the episode played.
+        env.persistence.successfulSaveLimit = 2
+        await env.store.handlePlaybackPosition(position: 60, duration: 100)
+
+        XCTAssertEqual(env.health.samples.count, 1)
+        XCTAssertFalse(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
+        XCTAssertEqual(
+            env.store.progress(feedID: feed.id, episodeID: episode.id).pendingHealthSampleID,
+            env.health.samples.first?.externalUUID
+        )
+
+        // Simulate relaunch: memory is gone, but the pending ID is on disk
+        // and the Health sample already exists.
+        env.persistence.successfulSaveLimit = nil
+        env.store.load()
+        await env.store.play(feed: feed, episode: episode)
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil
+            )
+        )
+        await env.store.handlePlaybackPosition(position: 60, duration: 100)
+
+        XCTAssertEqual(env.health.samples.count, 1, "Retrying the same award must not write a second Health sample.")
+        XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
     }
 
     func testRefreshIgnoresDeletedFeed() async throws {
@@ -254,8 +307,9 @@ final class ReviewFixTests: XCTestCase {
         let credentials = MemoryCredentialStore()
         let client = FakeReviewFeedClient()
         let health = MemoryHealthStore()
+        let persistence = PersistenceStore(directory: directory)
         let store = AppStore(
-            persistence: PersistenceStore(directory: directory),
+            persistence: persistence,
             credentials: credentials,
             client: client,
             health: health,
@@ -263,7 +317,13 @@ final class ReviewFixTests: XCTestCase {
             player: PlaybackController()
         )
         store.load()
-        return ReviewEnvironment(store: store, credentials: credentials, client: client, health: health)
+        return ReviewEnvironment(
+            store: store,
+            credentials: credentials,
+            client: client,
+            health: health,
+            persistence: persistence
+        )
     }
 }
 
@@ -273,6 +333,7 @@ private struct ReviewEnvironment {
     let credentials: MemoryCredentialStore
     let client: FakeReviewFeedClient
     let health: MemoryHealthStore
+    let persistence: PersistenceStore
 }
 
 private final class FakeReviewFeedClient: FeedFetching {

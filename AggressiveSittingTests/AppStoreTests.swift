@@ -54,8 +54,8 @@ final class AppStoreTests: XCTestCase {
         await env.store.handlePlaybackPosition(position: 60, duration: 100)
 
         XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
-        XCTAssertEqual(env.health.sessions.count, 1)
-        XCTAssertEqual(env.health.sessions.values.first, 100)
+        XCTAssertEqual(env.health.samples.count, 1)
+        XCTAssertEqual(env.health.samples.first?.duration, 100)
     }
 
     func testReplayDoesNotCreditAgain() async throws {
@@ -79,7 +79,7 @@ final class AppStoreTests: XCTestCase {
         await env.store.handlePlaybackPosition(position: 60, duration: 100)
         await env.store.handlePlaybackPosition(position: 90, duration: 100)
 
-        XCTAssertEqual(env.health.sessions.count, 1)
+        XCTAssertEqual(env.health.samples.count, 1)
     }
 
     func testRemoveFeedDeletesLocalStateAndCredentialsButNotHealth() async throws {
@@ -101,12 +101,12 @@ final class AppStoreTests: XCTestCase {
             )
         )
         await env.store.handlePlaybackPosition(position: 60, duration: 100)
-        XCTAssertEqual(env.health.sessions.count, 1)
+        XCTAssertEqual(env.health.samples.count, 1)
 
         env.store.removeFeed(feed)
         XCTAssertTrue(env.store.feeds.isEmpty)
         XCTAssertNil(try env.credentials.credentials(for: feed.id))
-        XCTAssertEqual(env.health.sessions.count, 1, "Removing a feed must not delete Health credits.")
+        XCTAssertEqual(env.health.samples.count, 1, "Removing a feed must not delete Health credits.")
     }
 
     func testMarkUnplayedWithdrawsHealthCredit() async throws {
@@ -132,7 +132,7 @@ final class AppStoreTests: XCTestCase {
 
         await env.store.markUnplayed(feedID: feed.id, episodeID: episode.id)
         XCTAssertFalse(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
-        XCTAssertTrue(env.health.sessions.isEmpty)
+        XCTAssertTrue(env.health.samples.isEmpty)
     }
 
     private func sampleParsedFeed() -> ParsedFeed {
