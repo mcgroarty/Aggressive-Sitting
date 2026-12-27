@@ -37,6 +37,7 @@ struct PlayerView: View {
                         }
                     )
                     .disabled(store.playback.episodeID == nil)
+                    .accessibilityLabel("Playback position")
 
                     HStack {
                         Text(EpisodeFormatting.lengthText(store.playback.position))
@@ -103,6 +104,19 @@ struct PlayerView: View {
             }
             .task(id: store.playback.artworkURL) {
                 await loadArtwork()
+            }
+            .alert(
+                "Aggressive Sitting",
+                isPresented: Binding(
+                    get: { store.message != nil },
+                    set: { if !$0 { store.message = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {
+                    store.message = nil
+                }
+            } message: {
+                Text(store.message?.text ?? "")
             }
         }
     }

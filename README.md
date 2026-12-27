@@ -133,6 +133,10 @@ GitHub Actions and Swift package manifests.
 If Application Support cannot be opened, the app reports the failure and does
 not write listening state to temporary storage.
 
+Playback failures and Health errors are shown as alerts, including while the
+player sheet is open. Cancelling Add Feed stops an in-flight add before it
+is saved.
+
 ## Privacy
 
 This repository is public. Documentation, tests, and fixtures use fictional

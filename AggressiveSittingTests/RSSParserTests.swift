@@ -91,6 +91,29 @@ final class RSSParserTests: XCTestCase {
         XCTAssertEqual(parsed.episodes.map(\.id), ["https-episode"])
     }
 
+    func testRejectsAssetURLsWithEmbeddedCredentials() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0">
+          <channel>
+            <title>Example Meditation Podcast</title>
+            <item>
+              <title>Credentialed Episode</title>
+              <guid>credentialed-episode</guid>
+              <enclosure url="https://listener:secret@feeds.example.com/audio/one.mp3" type="audio/mpeg"/>
+            </item>
+            <item>
+              <title>HTTPS Episode</title>
+              <guid>https-episode</guid>
+              <enclosure url="https://feeds.example.com/audio/https.mp3" type="audio/mpeg"/>
+            </item>
+          </channel>
+        </rss>
+        """
+        let parsed = try RSSParser().parse(data: Data(xml.utf8))
+        XCTAssertEqual(parsed.episodes.map(\.id), ["https-episode"])
+    }
+
     func testOverflowingDurationsBecomeUnknown() {
         XCTAssertNil(RSSParser.parseDuration("9223372036854775807:00"))
         XCTAssertNil(RSSParser.parseDuration("1e20"))

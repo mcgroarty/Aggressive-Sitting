@@ -216,6 +216,8 @@ final class RSSParser: NSObject, XMLParserDelegate {
         guard !trimmed.isEmpty, let url = URL(string: trimmed), CredentialPolicy.isHTTPSURL(url) else {
             return nil
         }
+        // `isHTTPSURL` also rejects embedded usernames and passwords so
+        // RSS-provided credentials cannot land in `state.json`.
         return url
     }
 

@@ -38,6 +38,9 @@ final class AppStore: ObservableObject {
     private var healthAuthorizationRequested = false
     private var persistenceAvailable = true
     private var checkpointTask: Task<Void, Never>?
+    /// Episodes whose Health withdrawal is already in flight.
+    private var withdrawalsInFlight: Set<String> = []
+    var addFeedTaskCancelled = false
     /// Episodes whose Health write is already in flight. A second tick
     /// must not start another sample for the same listen.
     private var creditsInFlight: Set<String> = []
@@ -67,7 +70,18 @@ final class AppStore: ObservableObject {
         }
 
         player.onChange = { [weak self] snapshot in
-            self?.playback = snapshot
+            guard let self else { return }
+            let wasPlaying = self.playback.isPlaying
+            self.playback = snapshot
+            // Any playing-to-paused transition, including lock-screen
+            // pause, must flush the latest resume position.
+            if wasPlaying && !snapshot.isPlaying {
+                self.persistResumePosition()
+                self.flushPersistence()
+            }
+        }
+        player.onFailure = { [weak self] message in
+            self?.message = AppMessage(text: message)
         }
         player.onPosition = { [weak self] sessionID, position, duration in
             Task { @MainActor in
@@ -122,8 +136,15 @@ final class AppStore: ObservableObject {
         } catch {
             // Keep the unreadable file so a later save cannot destroy
             // progress or Health associations that might still be recovered.
-            try? persistence.quarantineUnreadableFile()
-            message = AppMessage(text: "Could not load saved feeds. The unreadable file was set aside.")
+            do {
+                try persistence.quarantineUnreadableFile()
+                message = AppMessage(text: "Could not load saved feeds. The unreadable file was set aside.")
+            } catch {
+                // If the bad file cannot be moved, later saves would
+                // overwrite it. Disable persistence instead.
+                persistenceAvailable = false
+                message = AppMessage(text: "Could not load saved feeds. Saving is disabled so the unreadable file is not overwritten.")
+            }
             snapshot = AppSnapshot()
             feeds = []
         }
@@ -160,6 +181,9 @@ final class AppStore: ObservableObject {
         )
         do {
             let parsed = try await client.fetchFeed(url: url, credentials: creds.isEmpty ? nil : creds)
+            if Task.isCancelled || addFeedTaskCancelled {
+                return "Adding that feed was cancelled."
+            }
             var feed = Feed(url: url, title: parsed.title, artworkURL: parsed.artworkURL, episodes: parsed.episodes)
             feed.lastRefreshFailed = false
 
@@ -234,9 +258,10 @@ final class AppStore: ObservableObject {
             snapshot.feeds[index].lastRefreshFailed = false
             snapshot.feeds[index].lastRefreshError = nil
             try persist(snapshot)
-        } catch is CancellationError {
-            return
         } catch {
+            if Self.isCancellation(error) {
+                return
+            }
             guard let index = snapshot.feeds.firstIndex(where: { $0.id == feedID }) else { return }
             snapshot.feeds[index].lastRefreshFailed = true
             snapshot.feeds[index].lastRefreshError = "Could not refresh this feed."
@@ -277,6 +302,11 @@ final class AppStore: ObservableObject {
     /// Marks an episode unplayed, withdraws its Health credit, and if it
     /// is currently loaded, stops playback and rewinds to the beginning.
     func markUnplayed(feedID: UUID, episodeID: String) async {
+        let key = creditKey(feedID: feedID, episodeID: episodeID)
+        guard !withdrawalsInFlight.contains(key) else { return }
+        withdrawalsInFlight.insert(key)
+        defer { withdrawalsInFlight.remove(key) }
+
         var progress = progress(feedID: feedID, episodeID: episodeID)
         let healthID = progress.healthSampleID ?? progress.pendingHealthSampleID
         if let healthID {
@@ -288,6 +318,14 @@ final class AppStore: ObservableObject {
                 message = AppMessage(text: "Could not remove mindful minutes from Apple Health.")
                 return
             }
+        }
+        // A second withdrawal, or a new credit, may have changed the
+        // association while this call was suspended. Only clear the
+        // record this operation started with.
+        progress = self.progress(feedID: feedID, episodeID: episodeID)
+        let currentID = progress.healthSampleID ?? progress.pendingHealthSampleID
+        if let healthID, currentID != healthID {
+            return
         }
         progress.played = false
         progress.resumePosition = 0
@@ -459,12 +497,21 @@ final class AppStore: ObservableObject {
     /// Coalesces resume writes so a half-second tick does not rewrite the
     /// whole snapshot twice a second.
     private func scheduleCheckpoint() {
-        checkpointTask?.cancel()
+        // Keep one pending checkpoint. Restarting the delay on every
+        // half-second tick would mean continuous playback never saves.
+        guard checkpointTask == nil else { return }
         checkpointTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
+            checkpointTask = nil
             guard !Task.isCancelled else { return }
             try? persist(snapshot)
         }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return Task.isCancelled
     }
 
     private func requestHealthAccessIfNeeded() async {
@@ -492,11 +539,13 @@ final class AppStore: ObservableObject {
     }
 
     private func persist(_ newSnapshot: AppSnapshot) throws {
-        snapshot = newSnapshot
-        feeds = snapshot.feeds
         guard persistenceAvailable else {
             throw PersistenceStoreError.unavailable
         }
-        try persistence.save(snapshot)
+        // Write first, then publish. If the disk write fails, memory
+        // stays at the last durable snapshot.
+        try persistence.save(newSnapshot)
+        snapshot = newSnapshot
+        feeds = snapshot.feeds
     }
 }

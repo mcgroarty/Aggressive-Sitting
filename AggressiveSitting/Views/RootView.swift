@@ -30,7 +30,7 @@ struct RootView: View {
         .alert(
             "Aggressive Sitting",
             isPresented: Binding(
-                get: { store.message != nil },
+                get: { store.message != nil && !showingPlayer },
                 set: { if !$0 { store.message = nil } }
             )
         ) {

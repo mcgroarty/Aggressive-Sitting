@@ -13,6 +13,7 @@ struct AddFeedView: View {
     @State private var username = ""
     @State private var password = ""
     @State private var errorText: String?
+    @State private var addTask: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -45,16 +46,24 @@ struct AddFeedView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") {
+                        addTask?.cancel()
+                        store.addFeedTaskCancelled = true
+                        dismiss()
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
-                        Task {
+                        store.addFeedTaskCancelled = false
+                        addTask = Task {
                             errorText = await store.addFeed(
                                 urlString: urlString,
                                 username: username,
                                 password: password
                             )
+                            if Task.isCancelled || store.addFeedTaskCancelled {
+                                return
+                            }
                             if errorText == nil {
                                 dismiss()
                             }
@@ -62,6 +71,10 @@ struct AddFeedView: View {
                     }
                     .disabled(store.isAddingFeed || urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+            .onDisappear {
+                addTask?.cancel()
+                store.addFeedTaskCancelled = true
             }
             .overlay {
                 if store.isAddingFeed {

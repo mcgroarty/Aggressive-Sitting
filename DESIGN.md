@@ -121,6 +121,8 @@ minutes again. That outcome is accepted.
 - Support background playback.
 - Support lock screen (and equivalent system now-playing) controls, with the
   same single-episode behavior as in-app controls.
+- Report a playback failure and stop showing the episode as playing.
+- Pause and update the transport state when audio is interrupted.
 
 ### Resume
 
@@ -186,7 +188,10 @@ If Health withdrawal fails because of permissions or a query error, the
 played state and Health association stay in place. If Health sharing is
 authorized and a successful query finds no matching sample, the sample is
 treated as genuinely deleted and played state can be cleared, including
-after a restore.
+after a restore. HealthKit cannot reliably tell a deleted sample from one
+that has not synchronized yet. The authorized empty-query rule is kept so
+a restored phone can still mark an episode unplayed when the sample is
+actually gone.
 
 ## Persistence and device transfer
 
@@ -198,6 +203,8 @@ Application Support data and feed credentials use different transfer paths:
   include that state in iCloud device backups. If Application Support cannot
   be opened, the app does not fall back to temporary storage.
 - If `state.json` cannot be read, move it aside instead of overwriting it.
+  If that move fails, disable saving.
+- Publish a newly added feed only after the snapshot has been saved.
 - Only recreatable caches, such as artwork, may be excluded from backup.
 - Store feed credentials in the Keychain as iCloud Keychain items. Those items
   transfer through iCloud Keychain synchronization, which is independent of
@@ -303,7 +310,9 @@ These items were open before implementation and are now decided:
   Security exceptions.
 - Missing Health sample on withdrawal: keep the association when the result
   is ambiguous because of permissions or errors; clear played state when an
-  authorized successful query finds no sample.
+  authorized successful query finds no sample. HealthKit cannot distinguish
+  a deleted sample from one that has not synced yet; the empty authorized
+  query remains the restore-friendly choice.
 - Calendar and time zone for the date shown on an episode: the device’s current
   calendar and time zone. The time of day is never shown.
 - Health permission prompt timing: the first time the user starts playing an

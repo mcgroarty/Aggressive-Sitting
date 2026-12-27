@@ -29,7 +29,8 @@ enum CredentialPolicy {
         guard let host = url.host, !host.isEmpty else {
             return false
         }
-        return true
+        // Embedded userinfo would otherwise be saved in the feed snapshot.
+        return url.user == nil && url.password == nil
     }
 
     /// True when credentials for `feedURL` may be sent with a request to

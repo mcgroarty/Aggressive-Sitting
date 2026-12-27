@@ -29,6 +29,10 @@ final class PersistenceStore {
     /// A serial queue is the GCD equivalent of a mutex-protected worker.
     private let ioQueue = DispatchQueue(label: "me.mcgroarty.aggressive-sitting.persistence")
 
+    /// Set when the state directory could not be created. Callers that
+    /// need durable storage should treat this as a startup failure.
+    private(set) var directoryCreationFailed = false
+
     /// - Parameter directory: Folder that will hold `state.json`. Tests
     ///   pass a temporary directory; the app passes Application Support.
     init(directory: URL, fileManager: FileManager = .default, available: Bool = true) {
@@ -36,7 +40,11 @@ final class PersistenceStore {
         self.fileURL = directory.appendingPathComponent("state.json")
         self.available = available
         if available {
-            try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            do {
+                try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                directoryCreationFailed = true
+            }
         }
     }
 
@@ -59,7 +67,13 @@ final class PersistenceStore {
             create: true
         )
         let directory = root.appendingPathComponent("AggressiveSitting", isDirectory: true)
-        return PersistenceStore(directory: directory, fileManager: fileManager)
+        let store = PersistenceStore(directory: directory, fileManager: fileManager)
+        var isDirectory: ObjCBool = false
+        let exists = fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory)
+        if store.directoryCreationFailed || !exists || !isDirectory.boolValue {
+            throw PersistenceStoreError.unavailable
+        }
+        return store
     }
 
     func load() throws -> AppSnapshot {

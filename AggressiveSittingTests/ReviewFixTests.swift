@@ -261,6 +261,34 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
     }
 
+    func testFailedFeedSaveDoesNotLeaveFeedInMemory() async throws {
+        let env = try makeEnvironment()
+        env.client.result = sampleParsedFeed()
+        env.persistence.successfulSaveLimit = 0
+
+        let error = await env.store.addFeed(
+            urlString: "https://feeds.example.com/show.xml",
+            username: "",
+            password: ""
+        )
+
+        XCTAssertEqual(error, "Could not save that feed.")
+        XCTAssertTrue(env.store.feeds.isEmpty)
+    }
+
+    func testCancelledRefreshDoesNotMarkFeedFailed() async throws {
+        let env = try makeEnvironment()
+        env.client.result = sampleParsedFeed()
+        _ = await env.store.addFeed(urlString: "https://feeds.example.com/show.xml", username: "", password: "")
+        let feed = try XCTUnwrap(env.store.feeds.first)
+        env.client.error = URLError(.cancelled)
+
+        await env.store.refresh(feedID: feed.id)
+
+        XCTAssertFalse(env.store.feeds[0].lastRefreshFailed)
+        XCTAssertNil(env.store.message)
+    }
+
     func testRefreshIgnoresDeletedFeed() async throws {
         let env = try makeEnvironment()
         env.client.result = sampleParsedFeed()
@@ -339,10 +367,14 @@ private struct ReviewEnvironment {
 private final class FakeReviewFeedClient: FeedFetching {
     var result = ParsedFeed(title: "Example Meditation Podcast", artworkURL: nil, episodes: [])
     var delayNanoseconds: UInt64 = 0
+    var error: Error?
 
     func fetchFeed(url: URL, credentials: FeedCredentials?) async throws -> ParsedFeed {
         if delayNanoseconds > 0 {
             try await Task.sleep(nanoseconds: delayNanoseconds)
+        }
+        if let error {
+            throw error
         }
         return result
     }

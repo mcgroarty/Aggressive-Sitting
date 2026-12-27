@@ -72,9 +72,15 @@ final class PlaybackController: NSObject {
     /// Called when the current item plays to its end.
     var onEnded: ((UUID) -> Void)?
 
+    /// Called when the current item cannot be played.
+    var onFailure: ((String) -> Void)?
+
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
+    private var failureObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    private var statusObserver: NSKeyValueObservation?
     private var snapshot = PlaybackSnapshot.idle
     private var feedURL: URL?
     private var credentials: FeedCredentials?
@@ -83,12 +89,16 @@ final class PlaybackController: NSObject {
     private var wantsToPlay = false
     private var didReachEnd = false
     private var sessionID = UUID()
+    /// True while a seek or rewind is in flight. Ticks during that window
+    /// must not report a stale playhead under a new session.
+    private var suppressPositionReports = false
 
     override init() {
         super.init()
         configureAudioSession()
         configureRemoteCommands()
         observePlayer()
+        observeInterruptions()
     }
 
     deinit {
@@ -99,6 +109,12 @@ final class PlaybackController: NSObject {
         }
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
+        }
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+        }
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
         }
     }
 
@@ -121,7 +137,7 @@ final class PlaybackController: NSObject {
         let asset = makeAsset(for: episode.audioURL, feedURL: feed.url, credentials: credentials)
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
-        observeEnd(of: item)
+        observeItem(item)
 
         snapshot = PlaybackSnapshot(
             feedID: feed.id,
@@ -135,24 +151,7 @@ final class PlaybackController: NSObject {
         )
         publish()
 
-        let start = CMTime(seconds: max(0, startAt), preferredTimescale: 600)
-        let expectedItem = item
-        let expectedSession = sessionID
-        player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-            Task { @MainActor in
-                guard let self else { return }
-                // Ignore a cancelled seek or a completion that belongs to
-                // an item the user already replaced.
-                guard finished, self.player.currentItem === expectedItem, self.sessionID == expectedSession else {
-                    return
-                }
-                guard self.wantsToPlay else { return }
-                self.player.play()
-                self.snapshot.isPlaying = true
-                self.publish()
-                self.updateNowPlaying()
-            }
-        }
+        performSeek(to: max(0, startAt), startPlaybackIfWanted: true)
         updateNowPlaying()
     }
 
@@ -173,7 +172,8 @@ final class PlaybackController: NSObject {
         // Play must rewind or the completed episode cannot restart.
         if didReachEnd || isParkedAtEnd() {
             didReachEnd = false
-            seek(to: 0)
+            performSeek(to: 0, startPlaybackIfWanted: true)
+            return
         }
         player.play()
         snapshot.isPlaying = true
@@ -199,7 +199,17 @@ final class PlaybackController: NSObject {
         } else {
             clamped = max(0, seconds)
         }
-        let time = CMTime(seconds: clamped, preferredTimescale: 600)
+        performSeek(to: clamped, startPlaybackIfWanted: true)
+    }
+
+    /// One seek path for start, scrub, skip, rewind, and replay.
+    ///
+    /// A cancelled seek is ignored. A successful seek clears the ended
+    /// flag when the playhead is no longer at the end, then starts
+    /// playback if the user still wants to play.
+    private func performSeek(to seconds: TimeInterval, startPlaybackIfWanted: Bool) {
+        suppressPositionReports = true
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
         let expectedItem = player.currentItem
         let expectedSession = sessionID
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
@@ -208,10 +218,15 @@ final class PlaybackController: NSObject {
                 guard finished, self.player.currentItem === expectedItem, self.sessionID == expectedSession else {
                     return
                 }
-                // Report the actual playhead, not the requested time, so a
-                // cancelled or incomplete seek cannot credit a position
-                // that was never reached.
+                self.suppressPositionReports = false
                 self.snapshot.position = self.currentSeconds()
+                if !self.isParkedAtEnd() {
+                    self.didReachEnd = false
+                }
+                if startPlaybackIfWanted && self.wantsToPlay {
+                    self.player.play()
+                    self.snapshot.isPlaying = true
+                }
                 self.publish()
                 self.updateNowPlaying()
                 self.reportPosition()
@@ -246,12 +261,14 @@ final class PlaybackController: NSObject {
         // position cannot re-credit the episode that was just withdrawn.
         sessionID = UUID()
         snapshot.sessionID = sessionID
+        suppressPositionReports = true
         player.pause()
         snapshot.isPlaying = false
         snapshot.position = 0
-        seek(to: 0)
-        player.pause()
-        snapshot.isPlaying = false
+        if let item = player.currentItem {
+            observeItem(item)
+        }
+        performSeek(to: 0, startPlaybackIfWanted: false)
         publish()
         updateNowPlaying()
     }
@@ -317,27 +334,91 @@ final class PlaybackController: NSObject {
         }
     }
 
-    private func observeEnd(of item: AVPlayerItem) {
+    private func observeItem(_ item: AVPlayerItem) {
         if let endObserver {
             NotificationCenter.default.removeObserver(endObserver)
         }
-        let expectedSession = sessionID
+        if let failureObserver {
+            NotificationCenter.default.removeObserver(failureObserver)
+        }
+        // Capture the item, not a session ID. Mark Unplayed changes the
+        // session while keeping the same item, so the observer must be
+        // rebound and must read the current session at callback time.
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime,
             object: item,
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.sessionID == expectedSession, self.player.currentItem === item else {
-                    return
-                }
+                guard let self, self.player.currentItem === item else { return }
                 self.handleEnded()
+            }
+        }
+        failureObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleFailure()
+            }
+        }
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            Task { @MainActor in
+                if item.status == .failed {
+                    self?.handleFailure()
+                }
             }
         }
     }
 
+    private func observeInterruptions() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor in
+                self?.handleInterruption(notification)
+            }
+        }
+    }
+
+    private func handleInterruption(_ notification: Notification) {
+        guard
+            let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            let type = AVAudioSession.InterruptionType(rawValue: raw)
+        else {
+            return
+        }
+        switch type {
+        case .began:
+            pause()
+        case .ended:
+            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+            if options.contains(.shouldResume) {
+                resume()
+            }
+        @unknown default:
+            pause()
+        }
+    }
+
+    private func handleFailure() {
+        wantsToPlay = false
+        snapshot.isPlaying = false
+        player.pause()
+        publish()
+        updateNowPlaying()
+        onFailure?("Could not play this episode.")
+    }
+
     private func handleTick() {
         guard snapshot.episodeID != nil else { return }
+        if suppressPositionReports {
+            return
+        }
         snapshot.position = currentSeconds()
         let duration = resolvedDuration()
         if duration > 0 {
@@ -363,6 +444,7 @@ final class PlaybackController: NSObject {
     }
 
     private func reportPosition() {
+        guard !suppressPositionReports else { return }
         onPosition?(sessionID, snapshot.position, resolvedDuration())
     }
 
