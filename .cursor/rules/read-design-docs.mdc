@@ -1,0 +1,10 @@
+---
+description: Read DESIGN.md and README.md, follow AGENTS.md, and keep both documents current.
+alwaysApply: true
+---
+
+Before making changes, read `DESIGN.md` and `README.md`, then follow `AGENTS.md`.
+
+Follow the design in `DESIGN.md`. In the same change, update `DESIGN.md` when requirements or design decisions change, and update `README.md` when features, setup, usage, or architecture change.
+
+This repository is public: do not add personal information, real podcast feeds, credentials, signing identifiers, or local machine paths. Comment Swift and Apple-framework code so a C/C++ developer who is new to Swift can learn from it.
