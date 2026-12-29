@@ -95,6 +95,9 @@ final class PlaybackController: NSObject {
     /// Requested seek target, kept until the seek succeeds. The player
     /// can still report 0 or the previous playhead during that window.
     private var pendingSeekPosition: TimeInterval?
+    /// Increments for every seek. A late completion from an earlier seek
+    /// must not clear the newer pending target.
+    private var seekGeneration: UInt64 = 0
     /// True after the current item fails. Play must reload the stream
     /// instead of calling `AVPlayer.play()` on a dead item.
     private var itemFailed = false
@@ -259,13 +262,27 @@ final class PlaybackController: NSObject {
         // Show the requested target immediately. A later pause or failure
         // then keeps this value instead of a stale player time.
         snapshot.position = seconds
+        seekGeneration += 1
+        // Publish immediately so AppStore sees a replay's new session
+        // before the seek finishes. Otherwise a Health write from the
+        // previous session can still fail and show a stale alert.
+        publish()
+        updateNowPlaying()
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
         let expectedItem = player.currentItem
         let expectedSession = sessionID
+        let expectedGeneration = seekGeneration
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
                 guard let self else { return }
-                guard finished, self.player.currentItem === expectedItem, self.sessionID == expectedSession else {
+                guard finished,
+                      self.player.currentItem === expectedItem,
+                      self.sessionID == expectedSession,
+                      PlaybackCallbackPolicy.acceptsSeekCompletion(
+                        callbackGeneration: expectedGeneration,
+                        currentGeneration: self.seekGeneration
+                      )
+                else {
                     return
                 }
                 self.suppressPositionReports = false
@@ -301,6 +318,7 @@ final class PlaybackController: NSObject {
         snapshot = .idle
         pendingSeekPosition = nil
         suppressPositionReports = false
+        seekGeneration += 1
         feedURL = nil
         credentials = nil
         currentEpisode = nil

@@ -34,6 +34,9 @@ Feeds are the top-level menu.
 
 The owner-supplied title image is shown at the top of this list.
 
+While the app launches, the system launch screen shows that same title
+image on a background that matches the artwork’s edges.
+
 The list supports pull to refresh, which reloads every subscribed feed.
 A plus button opens the add-feed sheet. Swiping a feed deletes it.
 
@@ -248,11 +251,19 @@ Use it as:
 
 - the app icon
 - a title image in the app
+- the launch-screen image
 
 Placement:
 
 - at the top of the feed list
 - as fallback artwork in the player when an episode has no artwork
+- centered on the launch screen
+
+The launch screen uses Info.plist `UILaunchScreen` keys rather than a
+storyboard. The launch image is drawn at 220 points, the same size as the
+feed-list title image, and its edges fade into a background sampled from
+the artwork so the square does not appear as a box. The first screen uses
+that same background color behind the system grouped list.
 
 The source file is `Artwork/title-art.png`. The asset catalog copies are
 derived from that file.
@@ -312,6 +323,8 @@ These items were open before implementation and are now decided:
 - Layout, typography, and other visual details: system SwiftUI fonts, inset
   grouped lists, title image at the top of the feed list, and a simple player
   with artwork, slider, play/pause, and 15-second skips.
+- Launch screen: Info.plist `UILaunchScreen` with the title art and a
+  matching edge background. No launch storyboard.
 - How the user enters a feed URL and optional credentials: an Add Feed sheet
   with an HTTPS URL field, optional username, and optional password.
 - Empty, loading, and error states: empty-list copy, a progress indicator while

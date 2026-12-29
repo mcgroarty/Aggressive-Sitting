@@ -4,11 +4,26 @@
 // Regression tests for the review fixes. All feeds, hosts, and credentials
 // are fictional.
 
+import UIKit
 import XCTest
 @testable import AggressiveSitting
 
 @MainActor
 final class ReviewFixTests: XCTestCase {
+    func testLaunchScreenUsesTitleArtAndMatchingBackground() throws {
+        // TEST_HOST loads the app bundle, so Bundle.main is the app.
+        let launch = try XCTUnwrap(Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any])
+        XCTAssertEqual(launch["UIImageName"] as? String, "LaunchArt")
+        XCTAssertEqual(launch["UIColorName"] as? String, "LaunchBackground")
+        XCTAssertEqual(launch["UIImageRespectsSafeAreaInsets"] as? Bool, true)
+
+        let image = try XCTUnwrap(UIImage(named: "LaunchArt"))
+        // The launch image is drawn at its native point size.
+        XCTAssertEqual(image.size.width, 220, accuracy: 0.5)
+        XCTAssertEqual(image.size.height, 220, accuracy: 0.5)
+        XCTAssertNotNil(UIColor(named: "LaunchBackground"))
+    }
+
     func testLoadFailureQuarantinesUnreadableState() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("AggressiveSittingReview-\(UUID().uuidString)", isDirectory: true)

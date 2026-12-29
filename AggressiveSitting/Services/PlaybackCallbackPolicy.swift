@@ -45,6 +45,16 @@ enum PlaybackCallbackPolicy {
         itemFailed
     }
 
+    /// A seek completion is current only when it belongs to the latest
+    /// seek generation. An earlier seek can finish after a newer seek
+    /// has already started on the same item and session.
+    static func acceptsSeekCompletion(
+        callbackGeneration: UInt64,
+        currentGeneration: UInt64
+    ) -> Bool {
+        callbackGeneration == currentGeneration
+    }
+
     /// Position to publish while a seek is still in flight, or after the
     /// player has reached the requested time.
     ///

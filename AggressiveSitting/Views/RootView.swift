@@ -23,6 +23,9 @@ struct RootView: View {
                 store.flushPersistence()
             }
         }
+        // Match the launch screen so the first SwiftUI frame is not a
+        // plain white window while the feed list is still appearing.
+        .background(Color("LaunchBackground").ignoresSafeArea())
         .sheet(isPresented: $showingPlayer) {
             PlayerView()
                 .environmentObject(store)

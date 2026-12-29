@@ -89,7 +89,8 @@ device backup.
 The app is native Swift with SwiftUI and Apple frameworks only.
 
 1. **Feed list** — the home screen. The title image sits at the top. The user
-   adds or removes RSS feeds here.
+   adds or removes RSS feeds here. The launch screen shows the same title
+   image on a matching background while the app starts.
 2. **Episode list** — one feed at a time, loaded from that feed’s RSS.
 3. **Player** — streams the selected episode and exposes transport controls in
    the app, in the background, and on the lock screen.
@@ -111,7 +112,10 @@ the single `AVPlayer`. `ListenCreditPolicy` and `CredentialPolicy` hold the
 rules that unit tests can check without the network or HealthKit.
 
 Artwork lives in `Artwork/title-art.png` and is used as the app icon, the feed
-list title image, and fallback player artwork.
+list title image, fallback player artwork, and the launch-screen image.
+The launch screen is configured with Info.plist `UILaunchScreen` keys, not a
+storyboard. `LaunchArt` is a 220-point derivative of the title image, and
+`LaunchBackground` matches the artwork’s edges.
 
 ## Tests and continuous integration
 

@@ -108,6 +108,21 @@ final class PlaybackCallbackPolicyTests: XCTestCase {
         )
     }
 
+    func testStaleSeekCompletionDoesNotClearNewerSeek() {
+        XCTAssertFalse(
+            PlaybackCallbackPolicy.acceptsSeekCompletion(
+                callbackGeneration: 1,
+                currentGeneration: 2
+            )
+        )
+        XCTAssertTrue(
+            PlaybackCallbackPolicy.acceptsSeekCompletion(
+                callbackGeneration: 2,
+                currentGeneration: 2
+            )
+        )
+    }
+
     func testPauseOrReplayFailureKeepsPendingSeekTarget() {
         // Pause during the initial resume seek can otherwise publish 0.
         XCTAssertEqual(
