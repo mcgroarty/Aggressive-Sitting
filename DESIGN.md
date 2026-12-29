@@ -9,10 +9,12 @@ open before implementation are recorded at the end.
 
 ## Purpose
 
-Aggressive Sitting is a personal-use iPhone meditation app for the owner’s own device. Distribution and sale are out of scope.
+Aggressive Sitting is a personal-use iPhone meditation app for the owner’s own device. App Store distribution and sale are out of scope.
 
 The owner will sign the app with an Apple developer account and install it on
-their own iPhone.
+their own iPhone. Installation may be a development build from Xcode, or a
+TestFlight internal-only build as described in [UPDATING.md](UPDATING.md).
+TestFlight internal testing does not publish the app.
 
 Podcast episodes are the meditation content. Listening is recorded as mindful
 minutes in Apple Health.
@@ -311,7 +313,8 @@ messages.
 
 ## Out of scope
 
-- App Store distribution or sale
+- App Store distribution or sale. TestFlight internal-only testing for the
+  owner’s own iPhone is in scope and is documented in `UPDATING.md`.
 - Offline episode downloads
 - Playlist-style continuous playback across episodes
 - Live sync between multiple devices
