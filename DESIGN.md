@@ -262,8 +262,11 @@ Placement:
 The launch screen uses Info.plist `UILaunchScreen` keys rather than a
 storyboard. The launch image is drawn at 220 points, the same size as the
 feed-list title image, and its edges fade into a background sampled from
-the artwork so the square does not appear as a box. The first screen uses
-that same background color behind the system grouped list.
+the artwork so the square does not appear as a box. The feed list hides
+the default grouped scroll background and uses that same color, so the
+handoff from the launch screen does not jump to the system background.
+The feed list uses the dark color scheme so its labels stay readable on
+that background in both light and dark mode.
 
 The source file is `Artwork/title-art.png`. The asset catalog copies are
 derived from that file.

@@ -115,7 +115,8 @@ Artwork lives in `Artwork/title-art.png` and is used as the app icon, the feed
 list title image, fallback player artwork, and the launch-screen image.
 The launch screen is configured with Info.plist `UILaunchScreen` keys, not a
 storyboard. `LaunchArt` is a 220-point derivative of the title image, and
-`LaunchBackground` matches the artwork’s edges.
+`LaunchBackground` matches the artwork’s edges. The feed list uses that same
+background so the first screen matches the launch screen.
 
 ## Tests and continuous integration
 

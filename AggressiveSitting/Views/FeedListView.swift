@@ -35,9 +35,22 @@ struct FeedListView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // The inset-grouped list paints its own scroll background.
+            // Hide that so LaunchBackground shows through and the first
+            // screen matches the launch screen instead of flashing to
+            // the system grouped color.
+            .scrollContentBackground(.hidden)
 
             NowPlayingBar(showingPlayer: $showingPlayer)
         }
+        .background(Color("LaunchBackground").ignoresSafeArea())
+        // LaunchBackground stays dark in both appearances. Prefer the
+        // dark color scheme on this screen so the navigation title,
+        // section headers, and secondary labels stay light enough to
+        // read on that background.
+        .preferredColorScheme(.dark)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(Color("LaunchBackground"), for: .navigationBar)
         .navigationTitle("Aggressive Sitting")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
