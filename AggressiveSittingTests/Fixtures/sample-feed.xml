@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+  <channel>
+    <title>Example Meditation Podcast</title>
+    <link>https://feeds.example.com/meditation</link>
+    <itunes:image href="https://feeds.example.com/artwork/channel.png"/>
+    <item>
+      <title>Older Sitting</title>
+      <guid>episode-older</guid>
+      <pubDate>Mon, 01 Jan 2024 12:00:00 +0000</pubDate>
+      <itunes:duration>10:00</itunes:duration>
+      <enclosure url="https://feeds.example.com/audio/older.mp3" type="audio/mpeg" length="123"/>
+    </item>
+    <item>
+      <title>Newer Sitting</title>
+      <guid>episode-newer</guid>
+      <pubDate>Wed, 15 Jan 2025 08:30:00 +0000</pubDate>
+      <itunes:duration>1800</itunes:duration>
+      <itunes:image href="https://cdn.example.net/artwork/newer.png"/>
+      <enclosure url="https://cdn.example.net/audio/newer.mp3" type="audio/mpeg" length="456"/>
+    </item>
+    <item>
+      <guid>episode-untitled</guid>
+      <enclosure url="https://feeds.example.com/audio/untitled.mp3" type="audio/mpeg" length="789"/>
+    </item>
+    <item>
+      <title>No Audio Item</title>
+      <guid>episode-no-audio</guid>
+      <pubDate>Thu, 16 Jan 2025 08:30:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

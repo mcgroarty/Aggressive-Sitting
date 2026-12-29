@@ -40,5 +40,9 @@ where that helps.
 
 ## Current status
 
-The app is planned and not yet implemented. Do not treat this file as a
-substitute for DESIGN.md.
+The first complete version of the iPhone app is implemented. Open
+`AggressiveSitting.xcodeproj` in Xcode to build and run it. Do not treat this
+file as a substitute for DESIGN.md.
+
+The committed app bundle identifier is `me.mcgroarty.aggressive-sitting`.
+Keep signing team identifiers out of the repository.

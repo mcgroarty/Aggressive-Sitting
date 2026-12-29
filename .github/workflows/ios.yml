@@ -1,0 +1,79 @@
+name: Build and Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Select Xcode
+        timeout-minutes: 5
+        run: |
+          if [ -d /Applications/Xcode_27.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.2.app
+          else
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+          xcrun simctl list devices available
+
+      - name: Build for iOS device without signing
+        timeout-minutes: 15
+        run: |
+          xcodebuild \
+            -project AggressiveSitting.xcodeproj \
+            -scheme AggressiveSitting \
+            -destination 'generic/platform=iOS' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Run unit tests
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          DESTINATION="$(python3 - <<'PY'
+          import json, subprocess
+          raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"])
+          data = json.loads(raw)
+          chosen = None
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  name = device.get("name", "")
+                  if device.get("isAvailable") and name.startswith("iPhone"):
+                      chosen = device["udid"]
+                      break
+              if chosen:
+                  break
+          if not chosen:
+              raise SystemExit("No available iPhone simulator found")
+          print(f"platform=iOS Simulator,id={chosen}")
+          PY
+          )"
+          echo "Using destination: ${DESTINATION}"
+          # `-collect-test-diagnostics never` skips `simctl diagnose`.
+          # On the iOS 27 simulator that collection can sit for 600 seconds
+          # after tests finish, even when every test passed, if a runtime
+          # warning was reported. The tests themselves still run.
+          xcodebuild \
+            -project AggressiveSitting.xcodeproj \
+            -scheme AggressiveSitting \
+            -destination "${DESTINATION}" \
+            -configuration Debug \
+            -collect-test-diagnostics never \
+            CODE_SIGNING_ALLOWED=NO \
+            test
