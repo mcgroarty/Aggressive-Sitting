@@ -126,8 +126,8 @@ minutes again. That outcome is accepted.
   same single-episode behavior as in-app controls.
 - Report a playback failure and stop showing the episode as playing.
   Pressing Play after a failure reloads the stream from the saved position.
-  If playback fails before the initial seek finishes, keep the requested
-  resume point instead of the player's temporary zero position.
+  If playback fails or pauses before a seek finishes, keep the requested
+  seek target instead of the player's temporary zero or previous playhead.
 - Pause and update the transport state when audio is interrupted. Resume
   after the interruption only if the episode was playing beforehand and the
   user did not pause, finish, or fail in the meantime.
@@ -159,7 +159,9 @@ can credit after permission is granted. The failure is shown once per
 listening session rather than on every playback tick. A genuine replay,
 including Play after the episode ends from the player or lock screen, starts
 a new playback session and may retry the credit. Ordinary pause and resume
-keep the same session and do not retry.
+keep the same session and do not retry. A Health write that fails after a
+replay has already started belongs to the earlier session and does not
+block the new one.
 
 A pending Health identifier is saved before the Health write so a crash
 cannot leave an untracked sample. Concurrent playback callbacks credit an

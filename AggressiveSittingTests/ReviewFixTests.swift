@@ -308,6 +308,60 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
     }
 
+    func testDelayedHealthFailureDoesNotSuppressNewReplaySession() async throws {
+        let env = try makeEnvironment()
+        env.health.saveError = HealthStoreError.notAuthorized
+        env.health.saveDelayNanoseconds = 80_000_000
+        env.client.result = sampleParsedFeed()
+        _ = await env.store.addFeed(urlString: "https://feeds.example.com/show.xml", username: "", password: "")
+        let feed = try XCTUnwrap(env.store.feeds.first)
+        let episode = try XCTUnwrap(feed.episodes.first)
+        let firstSession = UUID()
+
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil,
+                sessionID: firstSession
+            )
+        )
+
+        async let firstWrite: Void = env.store.handlePlaybackPosition(
+            sessionID: firstSession,
+            position: 60,
+            duration: 100
+        )
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let replaySession = UUID()
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil,
+                sessionID: replaySession
+            )
+        )
+        await firstWrite
+        XCTAssertTrue(env.health.samples.isEmpty)
+
+        env.health.saveError = nil
+        env.health.saveDelayNanoseconds = 0
+        await env.store.handlePlaybackPosition(sessionID: replaySession, position: 60, duration: 100)
+
+        XCTAssertEqual(env.health.samples.count, 1)
+        XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
+    }
+
     func testFailedFeedSaveDoesNotLeaveFeedInMemory() async throws {
         let env = try makeEnvironment()
         env.client.result = sampleParsedFeed()

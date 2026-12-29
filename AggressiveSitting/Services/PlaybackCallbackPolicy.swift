@@ -45,16 +45,19 @@ enum PlaybackCallbackPolicy {
         itemFailed
     }
 
-    /// Position to publish when playback fails.
+    /// Position to publish while a seek is still in flight, or after the
+    /// player has reached the requested time.
     ///
-    /// Before the initial seek completes, the player can still report 0.
-    /// The requested resume point stays authoritative until that seek
-    /// succeeds.
-    static func positionAfterFailure(
-        requestedPosition: TimeInterval,
+    /// Before the seek completes, the item can report 0 or the previous
+    /// playhead. The pending target stays authoritative until that seek
+    /// succeeds, including across pause and failure.
+    static func authoritativePosition(
+        pendingSeekTarget: TimeInterval?,
+        displayedPosition: TimeInterval,
         playerPosition: TimeInterval,
         seekPending: Bool
     ) -> TimeInterval {
-        seekPending ? requestedPosition : playerPosition
+        guard seekPending else { return playerPosition }
+        return pendingSeekTarget ?? displayedPosition
     }
 }

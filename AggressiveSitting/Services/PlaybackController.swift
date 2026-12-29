@@ -92,6 +92,9 @@ final class PlaybackController: NSObject {
     /// True while a seek or rewind is in flight. Ticks during that window
     /// must not report a stale playhead under a new session.
     private var suppressPositionReports = false
+    /// Requested seek target, kept until the seek succeeds. The player
+    /// can still report 0 or the previous playhead during that window.
+    private var pendingSeekPosition: TimeInterval?
     /// True after the current item fails. Play must reload the stream
     /// instead of calling `AVPlayer.play()` on a dead item.
     private var itemFailed = false
@@ -178,7 +181,14 @@ final class PlaybackController: NSObject {
         resumeAfterInterruption = false
         player.pause()
         snapshot.isPlaying = false
-        snapshot.position = currentSeconds()
+        // Pause during a seek must not replace the requested target with
+        // the player's temporary zero or the previous playhead.
+        snapshot.position = PlaybackCallbackPolicy.authoritativePosition(
+            pendingSeekTarget: pendingSeekPosition,
+            displayedPosition: snapshot.position,
+            playerPosition: currentSeconds(),
+            seekPending: suppressPositionReports
+        )
         publish()
         updateNowPlaying()
     }
@@ -245,6 +255,10 @@ final class PlaybackController: NSObject {
     /// playback if the user still wants to play.
     private func performSeek(to seconds: TimeInterval, startPlaybackIfWanted: Bool) {
         suppressPositionReports = true
+        pendingSeekPosition = seconds
+        // Show the requested target immediately. A later pause or failure
+        // then keeps this value instead of a stale player time.
+        snapshot.position = seconds
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
         let expectedItem = player.currentItem
         let expectedSession = sessionID
@@ -255,6 +269,7 @@ final class PlaybackController: NSObject {
                     return
                 }
                 self.suppressPositionReports = false
+                self.pendingSeekPosition = nil
                 self.snapshot.position = self.currentSeconds()
                 if !self.isParkedAtEnd() {
                     self.didReachEnd = false
@@ -284,6 +299,8 @@ final class PlaybackController: NSObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         snapshot = .idle
+        pendingSeekPosition = nil
+        suppressPositionReports = false
         feedURL = nil
         credentials = nil
         currentEpisode = nil
@@ -480,10 +497,11 @@ final class PlaybackController: NSObject {
         itemFailed = true
         resumeAfterInterruption = false
         snapshot.isPlaying = false
-        // Until the initial seek finishes, the item may still report 0.
-        // Keep the requested resume point so a failure cannot erase it.
-        snapshot.position = PlaybackCallbackPolicy.positionAfterFailure(
-            requestedPosition: snapshot.position,
+        // Until the seek finishes, keep the requested target. Pause or
+        // replay rewind may already have changed the displayed playhead.
+        snapshot.position = PlaybackCallbackPolicy.authoritativePosition(
+            pendingSeekTarget: pendingSeekPosition,
+            displayedPosition: snapshot.position,
             playerPosition: currentSeconds(),
             seekPending: suppressPositionReports
         )

@@ -136,9 +136,10 @@ not write listening state to temporary storage.
 
 Playback failures and Health errors are shown as alerts, including while the
 player sheet is open. After a stream failure, Play reloads the episode from
-the saved position. If that failure happens before the initial seek finishes,
-the saved resume point is kept. A replay after a failed Health credit starts
-a new listening session and can try the credit again. The player shows
+the saved position. If pause or failure happens before a seek finishes, the
+requested seek target is kept. A replay after a failed Health credit starts
+a new listening session and can try the credit again, including when the
+earlier write fails after the replay has already started. The player shows
 `0:00` at the start of an episode. Cancelling Add Feed stops an in-flight
 add before it is saved.
 
