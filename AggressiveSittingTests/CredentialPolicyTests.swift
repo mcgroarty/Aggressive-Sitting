@@ -6,6 +6,9 @@
 
 import XCTest
 @testable import AggressiveSitting
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 final class CredentialPolicyTests: XCTestCase {
     func testHTTPSFeedURLIsAllowed() {
@@ -49,6 +52,47 @@ final class CredentialPolicyTests: XCTestCase {
     func testBasicHeaderEncodesUsernameAndPassword() {
         let header = CredentialPolicy.basicAuthorizationHeader(username: "listener", password: "secret")
         XCTAssertEqual(header, "Basic bGlzdGVuZXI6c2VjcmV0")
+    }
+
+    func testAudioAuthorizationIsAddedForSameHostHTTPSRequest() {
+        let feed = URL(string: "https://feeds.example.com/show.xml")!
+        let audio = URL(string: "https://feeds.example.com/audio/one.mp3")!
+        let credentials = FeedCredentials(username: "listener", password: "secret")
+        var request = URLRequest(url: audio)
+
+        XCTAssertTrue(CredentialPolicy.applyAuthorization(to: &request, feedURL: feed, credentials: credentials))
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Basic bGlzdGVuZXI6c2VjcmV0")
+    }
+
+    func testAudioAuthorizationIsNotForwardedToAnotherRedirectHost() {
+        let feed = URL(string: "https://feeds.example.com/show.xml")!
+        let redirectedAudio = URL(string: "https://cdn.example.net/audio/one.mp3")!
+        let credentials = FeedCredentials(username: "listener", password: "secret")
+        var request = URLRequest(url: redirectedAudio)
+        request.setValue("Basic bGVha2VkOmNyZWRlbnRpYWw=", forHTTPHeaderField: "Authorization")
+
+        XCTAssertTrue(CredentialPolicy.applyAuthorization(to: &request, feedURL: feed, credentials: credentials))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testAudioAuthorizationIsNotAddedToHTTPRedirect() {
+        let feed = URL(string: "https://feeds.example.com/show.xml")!
+        let redirectedAudio = URL(string: "http://feeds.example.com/audio/one.mp3")!
+        let credentials = FeedCredentials(username: "listener", password: "secret")
+        var request = URLRequest(url: redirectedAudio)
+        request.setValue("Basic bGVha2VkOmNyZWRlbnRpYWw=", forHTTPHeaderField: "Authorization")
+
+        XCTAssertFalse(CredentialPolicy.applyAuthorization(to: &request, feedURL: feed, credentials: credentials))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+    }
+
+    func testPublicAudioDoesNotReceiveFeedCredentials() {
+        let feed = URL(string: "https://feeds.example.com/show.xml")!
+        let audio = URL(string: "https://feeds.example.com/audio/one.mp3")!
+        var request = URLRequest(url: audio)
+
+        XCTAssertTrue(CredentialPolicy.applyAuthorization(to: &request, feedURL: feed, credentials: nil))
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
     }
 
     func testFeedURLWithUserinfoIsRejected() {

@@ -99,7 +99,10 @@ The app is native Swift with SwiftUI and Apple frameworks only.
    backups.
 5. **Keychain** — optional feed credentials, stored as iCloud Keychain items
    and sent only over HTTPS to the exact host of that feed. Artwork is loaded
-   through the same credential-aware client.
+   through the credential-aware client; episode audio uses a supported
+   AVFoundation resource loader backed by URLSession. It streams byte ranges
+   for seeking and rechecks HTTPS and exact-host credential policy on every
+   redirect.
 6. **Apple Health** — a mindful session written when an episode counts as
    listened, linked to local state by an app-generated identifier so the
    credit can be withdrawn later, including after a restore to a new iPhone.
@@ -151,6 +154,13 @@ a new listening session and can try the credit again, including when the
 earlier write fails after the replay has already started. The player shows
 `0:00` at the start of an episode. Cancelling Add Feed stops an in-flight
 add before it is saved.
+
+Protected episode audio uses `AVAssetResourceLoader` and URLSession rather
+than AVFoundation's undocumented URL-header option. The loader streams the
+byte ranges requested for playback and seeking, rejects non-HTTPS redirects,
+and attaches feed credentials only when each request remains on the feed's
+exact host. Failed requests, including invalid credentials, stop playback
+and can be retried with Play.
 
 ## Privacy
 
