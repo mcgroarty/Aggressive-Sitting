@@ -250,9 +250,15 @@ Repeat only these steps:
   See [TN3125: Inside Code Signing: Provisioning Profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
   and [Developer account overview](https://developer.apple.com/help/account/basics/about-your-developer-account/).
 - The Xcode build and the TestFlight build use the same bundle identifier,
-  `me.mcgroarty.aggressive-sitting`. Installing one replaces the other.
-  iOS keeps the app’s data when the replacement uses the same bundle
-  identifier and the old app is not deleted first. Deleting the app removes
-  that on-device data.
+  `me.mcgroarty.aggressive-sitting`. Use the same signing team for both.
+  iOS identifies an installed app by the team prefix plus the bundle
+  identifier. When those match, installing one build replaces the other and
+  keeps the app’s data, as long as the old app is not deleted first. If the
+  installed app was signed by a different team, such as a free personal
+  team, iOS rejects the upgrade. Delete the old app first, then install the
+  new build. Deleting the app removes its on-device data. Feed passwords
+  stored as iCloud Keychain items can return only when iCloud Keychain is
+  enabled. See
+  [TN2319: Installation Failure Troubleshooting for iOS](https://developer.apple.com/library/archive/technotes/tn2319/_index.html).
 - This guide covers TestFlight internal testing only. It does not cover
   external testers or App Store release.
