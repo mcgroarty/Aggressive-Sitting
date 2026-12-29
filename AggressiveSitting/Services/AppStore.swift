@@ -46,6 +46,8 @@ final class AppStore: ObservableObject {
     private var creditsInFlight: Set<String> = []
     /// Episodes that already failed to credit during this listening
     /// session. Prevents an alert on every half-second tick.
+    /// Keys are scoped to the playback session that started the write,
+    /// so a delayed failure cannot suppress a later replay.
     private var creditFailuresThisSession: Set<String> = []
 
     init(
@@ -70,15 +72,7 @@ final class AppStore: ObservableObject {
         }
 
         player.onChange = { [weak self] snapshot in
-            guard let self else { return }
-            let wasPlaying = self.playback.isPlaying
-            self.playback = snapshot
-            // Any playing-to-paused transition, including lock-screen
-            // pause, must flush the latest resume position.
-            if wasPlaying && !snapshot.isPlaying {
-                self.persistResumePosition()
-                self.flushPersistence()
-            }
+            self?.applyPlaybackSnapshot(snapshot)
         }
         player.onFailure = { [weak self] message in
             self?.message = AppMessage(text: message)
@@ -273,7 +267,7 @@ final class AppStore: ObservableObject {
     /// Opens an episode in the player, resuming or restarting as designed.
     func play(feed: Feed, episode: Episode) async {
         await requestHealthAccessIfNeeded()
-        creditFailuresThisSession.remove(creditKey(feedID: feed.id, episodeID: episode.id))
+        clearCreditFailures(feedID: feed.id, episodeID: episode.id)
         let progress = progress(feedID: feed.id, episodeID: episode.id)
         let duration = episode.duration ?? progress.discoveredDuration
         let start = ListenCreditPolicy.startPosition(
@@ -412,7 +406,32 @@ final class AppStore: ObservableObject {
 
     /// Lets tests set the current episode without starting a network stream.
     func setPlaybackSnapshotForTesting(_ snapshot: PlaybackSnapshot) {
+        applyPlaybackSnapshot(snapshot)
+    }
+
+    /// Applies a player snapshot and clears a Health-failure marker when
+    /// the playback session changes. Pause/resume keeps the same session.
+    private func applyPlaybackSnapshot(_ snapshot: PlaybackSnapshot) {
+        let wasPlaying = playback.isPlaying
+        if snapshot.sessionID != playback.sessionID,
+           let feedID = playback.feedID,
+           let episodeID = playback.episodeID {
+            creditFailuresThisSession.remove(
+                creditFailureKey(feedID: feedID, episodeID: episodeID, sessionID: playback.sessionID)
+            )
+        }
+        if snapshot.sessionID != playback.sessionID,
+           let feedID = snapshot.feedID,
+           let episodeID = snapshot.episodeID {
+            creditFailuresThisSession.remove(
+                creditFailureKey(feedID: feedID, episodeID: episodeID, sessionID: snapshot.sessionID)
+            )
+        }
         playback = snapshot
+        if wasPlaying && !snapshot.isPlaying {
+            persistResumePosition()
+            flushPersistence()
+        }
     }
 
     private func creditIfNeeded(
@@ -422,6 +441,14 @@ final class AppStore: ObservableObject {
         duration: TimeInterval
     ) async {
         let key = creditKey(feedID: feedID, episodeID: episodeID)
+        // Capture the session before any await. A replay can start while
+        // this write is still in flight.
+        let originatingSession = playback.sessionID
+        let failureKey = creditFailureKey(
+            feedID: feedID,
+            episodeID: episodeID,
+            sessionID: originatingSession
+        )
         var progress = progress(feedID: feedID, episodeID: episodeID)
         let resolvedDuration = duration > 0 ? duration : (progress.discoveredDuration ?? 0)
         guard ListenCreditPolicy.shouldCredit(
@@ -431,7 +458,7 @@ final class AppStore: ObservableObject {
         ) else {
             return
         }
-        guard !creditsInFlight.contains(key), !creditFailuresThisSession.contains(key) else {
+        guard !creditsInFlight.contains(key), !creditFailuresThisSession.contains(failureKey) else {
             return
         }
 
@@ -445,8 +472,7 @@ final class AppStore: ObservableObject {
         do {
             try persist(snapshot)
         } catch {
-            creditFailuresThisSession.insert(key)
-            message = AppMessage(text: "Could not save listening progress.")
+            recordCreditFailure(failureKey, originatingSession: originatingSession, message: "Could not save listening progress.")
             return
         }
 
@@ -480,9 +506,24 @@ final class AppStore: ObservableObject {
             }
             objectWillChange.send()
         } catch {
-            creditFailuresThisSession.insert(key)
-            message = AppMessage(text: "Could not record mindful minutes in Apple Health.")
+            recordCreditFailure(
+                failureKey,
+                originatingSession: originatingSession,
+                message: "Could not record mindful minutes in Apple Health."
+            )
         }
+    }
+
+    /// Records a Health failure only for the session that started the write.
+    /// A later replay must still be allowed to retry.
+    private func recordCreditFailure(
+        _ failureKey: String,
+        originatingSession: UUID,
+        message: String
+    ) {
+        guard playback.sessionID == originatingSession else { return }
+        creditFailuresThisSession.insert(failureKey)
+        self.message = AppMessage(text: message)
     }
 
     private func persistResumePosition() {
@@ -530,6 +571,17 @@ final class AppStore: ObservableObject {
 
     private func creditKey(feedID: UUID, episodeID: String) -> String {
         "\(feedID.uuidString)|\(episodeID)"
+    }
+
+    /// Failure suppression is per listening session. The pending Health
+    /// identifier stays episode-scoped so a retry reuses the same award.
+    private func creditFailureKey(feedID: UUID, episodeID: String, sessionID: UUID) -> String {
+        "\(creditKey(feedID: feedID, episodeID: episodeID))|\(sessionID.uuidString)"
+    }
+
+    private func clearCreditFailures(feedID: UUID, episodeID: String) {
+        let prefix = creditKey(feedID: feedID, episodeID: episodeID) + "|"
+        creditFailuresThisSession = creditFailuresThisSession.filter { !$0.hasPrefix(prefix) }
     }
 
     private func setProgress(_ progress: EpisodeProgress, feedID: UUID, episodeID: String) {

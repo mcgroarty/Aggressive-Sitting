@@ -10,6 +10,11 @@ concurrency:
   group: ios-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Checkout only needs to read the repository. Do not inherit a token that
+# can write contents, pull requests, or other resources.
+permissions:
+  contents: read
+
 jobs:
   ios:
     runs-on: xcode-27

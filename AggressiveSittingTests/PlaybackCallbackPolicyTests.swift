@@ -87,6 +87,66 @@ final class PlaybackCallbackPolicyTests: XCTestCase {
         )
     }
 
+    func testFailureDuringInitialSeekKeepsRequestedResumePoint() {
+        XCTAssertEqual(
+            PlaybackCallbackPolicy.authoritativePosition(
+                pendingSeekTarget: 42,
+                displayedPosition: 42,
+                playerPosition: 0,
+                seekPending: true
+            ),
+            42
+        )
+        XCTAssertEqual(
+            PlaybackCallbackPolicy.authoritativePosition(
+                pendingSeekTarget: nil,
+                displayedPosition: 42,
+                playerPosition: 45,
+                seekPending: false
+            ),
+            45
+        )
+    }
+
+    func testStaleSeekCompletionDoesNotClearNewerSeek() {
+        XCTAssertFalse(
+            PlaybackCallbackPolicy.acceptsSeekCompletion(
+                callbackGeneration: 1,
+                currentGeneration: 2
+            )
+        )
+        XCTAssertTrue(
+            PlaybackCallbackPolicy.acceptsSeekCompletion(
+                callbackGeneration: 2,
+                currentGeneration: 2
+            )
+        )
+    }
+
+    func testPauseOrReplayFailureKeepsPendingSeekTarget() {
+        // Pause during the initial resume seek can otherwise publish 0.
+        XCTAssertEqual(
+            PlaybackCallbackPolicy.authoritativePosition(
+                pendingSeekTarget: 42,
+                displayedPosition: 0,
+                playerPosition: 0,
+                seekPending: true
+            ),
+            42
+        )
+        // Replay rewind seeks to 0 while the completed playhead is still
+        // at the duration. A failure must keep 0, not the old end.
+        XCTAssertEqual(
+            PlaybackCallbackPolicy.authoritativePosition(
+                pendingSeekTarget: 0,
+                displayedPosition: 100,
+                playerPosition: 100,
+                seekPending: true
+            ),
+            0
+        )
+    }
+
     func testInterruptionResumesOnlyWhenPlaybackWasActive() {
         XCTAssertTrue(
             PlaybackCallbackPolicy.shouldResumeAfterInterruption(

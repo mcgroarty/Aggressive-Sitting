@@ -92,6 +92,12 @@ final class PlaybackController: NSObject {
     /// True while a seek or rewind is in flight. Ticks during that window
     /// must not report a stale playhead under a new session.
     private var suppressPositionReports = false
+    /// Requested seek target, kept until the seek succeeds. The player
+    /// can still report 0 or the previous playhead during that window.
+    private var pendingSeekPosition: TimeInterval?
+    /// Increments for every seek. A late completion from an earlier seek
+    /// must not clear the newer pending target.
+    private var seekGeneration: UInt64 = 0
     /// True after the current item fails. Play must reload the stream
     /// instead of calling `AVPlayer.play()` on a dead item.
     private var itemFailed = false
@@ -178,7 +184,14 @@ final class PlaybackController: NSObject {
         resumeAfterInterruption = false
         player.pause()
         snapshot.isPlaying = false
-        snapshot.position = currentSeconds()
+        // Pause during a seek must not replace the requested target with
+        // the player's temporary zero or the previous playhead.
+        snapshot.position = PlaybackCallbackPolicy.authoritativePosition(
+            pendingSeekTarget: pendingSeekPosition,
+            displayedPosition: snapshot.position,
+            playerPosition: currentSeconds(),
+            seekPending: suppressPositionReports
+        )
         publish()
         updateNowPlaying()
     }
@@ -199,8 +212,15 @@ final class PlaybackController: NSObject {
         }
         // After the item ends, AVPlayer stays parked at the duration.
         // Play must rewind or the completed episode cannot restart.
+        // A new session lets AppStore treat this as a fresh listen and
+        // retry a Health credit that failed earlier in the old session.
         if didReachEnd || isParkedAtEnd() {
             didReachEnd = false
+            sessionID = UUID()
+            snapshot.sessionID = sessionID
+            if let item = player.currentItem {
+                observeItem(item)
+            }
             performSeek(to: 0, startPlaybackIfWanted: true)
             return
         }
@@ -238,16 +258,35 @@ final class PlaybackController: NSObject {
     /// playback if the user still wants to play.
     private func performSeek(to seconds: TimeInterval, startPlaybackIfWanted: Bool) {
         suppressPositionReports = true
+        pendingSeekPosition = seconds
+        // Show the requested target immediately. A later pause or failure
+        // then keeps this value instead of a stale player time.
+        snapshot.position = seconds
+        seekGeneration += 1
+        // Publish immediately so AppStore sees a replay's new session
+        // before the seek finishes. Otherwise a Health write from the
+        // previous session can still fail and show a stale alert.
+        publish()
+        updateNowPlaying()
         let time = CMTime(seconds: seconds, preferredTimescale: 600)
         let expectedItem = player.currentItem
         let expectedSession = sessionID
+        let expectedGeneration = seekGeneration
         player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor in
                 guard let self else { return }
-                guard finished, self.player.currentItem === expectedItem, self.sessionID == expectedSession else {
+                guard finished,
+                      self.player.currentItem === expectedItem,
+                      self.sessionID == expectedSession,
+                      PlaybackCallbackPolicy.acceptsSeekCompletion(
+                        callbackGeneration: expectedGeneration,
+                        currentGeneration: self.seekGeneration
+                      )
+                else {
                     return
                 }
                 self.suppressPositionReports = false
+                self.pendingSeekPosition = nil
                 self.snapshot.position = self.currentSeconds()
                 if !self.isParkedAtEnd() {
                     self.didReachEnd = false
@@ -277,6 +316,9 @@ final class PlaybackController: NSObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         snapshot = .idle
+        pendingSeekPosition = nil
+        suppressPositionReports = false
+        seekGeneration += 1
         feedURL = nil
         credentials = nil
         currentEpisode = nil
@@ -473,7 +515,14 @@ final class PlaybackController: NSObject {
         itemFailed = true
         resumeAfterInterruption = false
         snapshot.isPlaying = false
-        snapshot.position = currentSeconds()
+        // Until the seek finishes, keep the requested target. Pause or
+        // replay rewind may already have changed the displayed playhead.
+        snapshot.position = PlaybackCallbackPolicy.authoritativePosition(
+            pendingSeekTarget: pendingSeekPosition,
+            displayedPosition: snapshot.position,
+            playerPosition: currentSeconds(),
+            seekPending: suppressPositionReports
+        )
         player.pause()
         publish()
         updateNowPlaying()
@@ -554,8 +603,9 @@ final class PlaybackController: NSObject {
         if headers.isEmpty {
             return AVURLAsset(url: audioURL)
         }
-        // `AVURLAssetHTTPHeaderFieldsKey` is the documented option for
-        // custom HTTP headers on a streaming asset.
+        // `AVURLAssetHTTPHeaderFieldsKey` is an undocumented AVFoundation
+        // option. Issue #4 tracks replacing it with a supported
+        // authentication path after device testing.
         return AVURLAsset(url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     }
 

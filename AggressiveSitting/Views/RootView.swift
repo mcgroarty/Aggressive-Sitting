@@ -23,6 +23,9 @@ struct RootView: View {
                 store.flushPersistence()
             }
         }
+        // Fallback behind the navigation stack. FeedListView also hides
+        // the list's own scroll background so this color is visible.
+        .background(Color("LaunchBackground").ignoresSafeArea())
         .sheet(isPresented: $showingPlayer) {
             PlayerView()
                 .environmentObject(store)

@@ -30,8 +30,31 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<!--
+	  UILaunchScreen is Apple's storyboard-free launch screen, available
+	  since iOS 14. The system draws this before any Swift code runs, so
+	  an empty dictionary would flash a plain background.
+
+	  UIImageName is an asset-catalog image. The system draws it at the
+	  image's native point size and centers it. LaunchArt is 220 points
+	  on a side, matching the feed-list title image, with 2x and 3x
+	  copies for sharper screens.
+
+	  UIColorName fills the rest of the screen. LaunchBackground matches
+	  the title art's edges. The launch image fades to transparent at
+	  those edges so the square artwork does not sit in a visible box.
+	  The same color is used in light and dark mode because the artwork
+	  itself does not change.
+	-->
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+		<key>UIImageName</key>
+		<string>LaunchArt</string>
+		<key>UIImageRespectsSafeAreaInsets</key>
+		<true/>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

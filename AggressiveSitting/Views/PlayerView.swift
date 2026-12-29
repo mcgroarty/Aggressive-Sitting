@@ -40,7 +40,7 @@ struct PlayerView: View {
                     .accessibilityLabel("Playback position")
 
                     HStack {
-                        Text(EpisodeFormatting.lengthText(store.playback.position))
+                        Text(EpisodeFormatting.elapsedText(store.playback.position))
                         Spacer()
                         Text(EpisodeFormatting.lengthText(store.playback.duration))
                     }

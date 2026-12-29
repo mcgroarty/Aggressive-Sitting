@@ -44,7 +44,9 @@ checked on that device.
 2. Open `AggressiveSitting.xcodeproj`.
 3. Select the **AggressiveSitting** target, then **Signing & Capabilities**.
 4. Choose your Apple developer team. The repository does not contain a team
-   identifier.
+   identifier. Automatic signing needs the HealthKit capability on the App ID.
+   Do not add HealthKit Background Delivery unless the app later starts using
+   observer queries.
 5. Connect an iPhone, select it as the run destination, and run the app.
 6. On the iPhone, trust the developer if iOS asks, and allow Health access
    when the app first starts playback.
@@ -71,7 +73,9 @@ XcodeGen.
 
 ### Capabilities used on device
 
-- HealthKit, for mindful sessions
+- HealthKit, for mindful sessions. The entitlements file claims
+  `com.apple.developer.healthkit` and omits HealthKit background delivery,
+  which the app does not use.
 - Background Modes: Audio, for lock-screen and background playback
 - Keychain / iCloud Keychain, for optional feed credentials
 
@@ -85,7 +89,8 @@ device backup.
 The app is native Swift with SwiftUI and Apple frameworks only.
 
 1. **Feed list** — the home screen. The title image sits at the top. The user
-   adds or removes RSS feeds here.
+   adds or removes RSS feeds here. The launch screen shows the same title
+   image on a matching background while the app starts.
 2. **Episode list** — one feed at a time, loaded from that feed’s RSS.
 3. **Player** — streams the selected episode and exposes transport controls in
    the app, in the background, and on the lock screen.
@@ -107,7 +112,11 @@ the single `AVPlayer`. `ListenCreditPolicy` and `CredentialPolicy` hold the
 rules that unit tests can check without the network or HealthKit.
 
 Artwork lives in `Artwork/title-art.png` and is used as the app icon, the feed
-list title image, and fallback player artwork.
+list title image, fallback player artwork, and the launch-screen image.
+The launch screen is configured with Info.plist `UILaunchScreen` keys, not a
+storyboard. `LaunchArt` is a 220-point derivative of the title image, and
+`LaunchBackground` matches the artwork’s edges. The feed list uses that same
+background so the first screen matches the launch screen.
 
 ## Tests and continuous integration
 
@@ -126,17 +135,22 @@ xcodebuild test \
 
 GitHub Actions builds the app for a generic iOS device and runs the unit tests
 on an iPhone simulator. The workflow runs on pull requests and on pushes to
-`main`, cancels superseded runs, and skips simulator diagnostic collection so
-a finished test run does not wait on `simctl diagnose`. Dependabot watches
-GitHub Actions and Swift package manifests.
+`main`, cancels superseded runs, uses a read-only `GITHUB_TOKEN`, and skips
+simulator diagnostic collection so a finished test run does not wait on
+`simctl diagnose`. Dependabot watches GitHub Actions and Swift package
+manifests.
 
 If Application Support cannot be opened, the app reports the failure and does
 not write listening state to temporary storage.
 
 Playback failures and Health errors are shown as alerts, including while the
 player sheet is open. After a stream failure, Play reloads the episode from
-the saved position. Cancelling Add Feed stops an in-flight add before it
-is saved.
+the saved position. If pause or failure happens before a seek finishes, the
+requested seek target is kept. A replay after a failed Health credit starts
+a new listening session and can try the credit again, including when the
+earlier write fails after the replay has already started. The player shows
+`0:00` at the start of an episode. Cancelling Add Feed stops an in-flight
+add before it is saved.
 
 ## Privacy
 

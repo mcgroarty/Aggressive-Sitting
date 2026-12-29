@@ -44,4 +44,30 @@ enum PlaybackCallbackPolicy {
     static func shouldReloadAfterFailure(itemFailed: Bool) -> Bool {
         itemFailed
     }
+
+    /// A seek completion is current only when it belongs to the latest
+    /// seek generation. An earlier seek can finish after a newer seek
+    /// has already started on the same item and session.
+    static func acceptsSeekCompletion(
+        callbackGeneration: UInt64,
+        currentGeneration: UInt64
+    ) -> Bool {
+        callbackGeneration == currentGeneration
+    }
+
+    /// Position to publish while a seek is still in flight, or after the
+    /// player has reached the requested time.
+    ///
+    /// Before the seek completes, the item can report 0 or the previous
+    /// playhead. The pending target stays authoritative until that seek
+    /// succeeds, including across pause and failure.
+    static func authoritativePosition(
+        pendingSeekTarget: TimeInterval?,
+        displayedPosition: TimeInterval,
+        playerPosition: TimeInterval,
+        seekPending: Bool
+    ) -> TimeInterval {
+        guard seekPending else { return playerPosition }
+        return pendingSeekTarget ?? displayedPosition
+    }
 }

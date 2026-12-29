@@ -22,6 +22,10 @@ enum HealthStoreError: Error, Equatable {
 }
 
 /// Real HealthKit implementation.
+///
+/// This store writes and queries samples on demand. It does not start
+/// `HKObserverQuery` updates or call `enableBackgroundDelivery`, so the
+/// app entitlements claim HealthKit without background delivery.
 final class HealthKitMindfulStore: HealthStoring {
     private let store = HKHealthStore()
 

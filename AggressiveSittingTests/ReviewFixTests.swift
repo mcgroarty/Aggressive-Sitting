@@ -4,11 +4,26 @@
 // Regression tests for the review fixes. All feeds, hosts, and credentials
 // are fictional.
 
+import UIKit
 import XCTest
 @testable import AggressiveSitting
 
 @MainActor
 final class ReviewFixTests: XCTestCase {
+    func testLaunchScreenUsesTitleArtAndMatchingBackground() throws {
+        // TEST_HOST loads the app bundle, so Bundle.main is the app.
+        let launch = try XCTUnwrap(Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any])
+        XCTAssertEqual(launch["UIImageName"] as? String, "LaunchArt")
+        XCTAssertEqual(launch["UIColorName"] as? String, "LaunchBackground")
+        XCTAssertEqual(launch["UIImageRespectsSafeAreaInsets"] as? Bool, true)
+
+        let image = try XCTUnwrap(UIImage(named: "LaunchArt"))
+        // The launch image is drawn at its native point size.
+        XCTAssertEqual(image.size.width, 220, accuracy: 0.5)
+        XCTAssertEqual(image.size.height, 220, accuracy: 0.5)
+        XCTAssertNotNil(UIColor(named: "LaunchBackground"))
+    }
+
     func testLoadFailureQuarantinesUnreadableState() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("AggressiveSittingReview-\(UUID().uuidString)", isDirectory: true)
@@ -258,6 +273,107 @@ final class ReviewFixTests: XCTestCase {
         await env.store.handlePlaybackPosition(position: 60, duration: 100)
 
         XCTAssertEqual(env.health.samples.count, 1, "Retrying the same award must not write a second Health sample.")
+        XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
+    }
+
+    func testFailedHealthCreditRetriesOnlyAfterANewSession() async throws {
+        let env = try makeEnvironment()
+        env.health.saveError = HealthStoreError.notAuthorized
+        env.client.result = sampleParsedFeed()
+        _ = await env.store.addFeed(urlString: "https://feeds.example.com/show.xml", username: "", password: "")
+        let feed = try XCTUnwrap(env.store.feeds.first)
+        let episode = try XCTUnwrap(feed.episodes.first)
+        let firstSession = UUID()
+
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil,
+                sessionID: firstSession
+            )
+        )
+        await env.store.handlePlaybackPosition(sessionID: firstSession, position: 60, duration: 100)
+        XCTAssertTrue(env.health.samples.isEmpty)
+
+        env.health.saveError = nil
+        await env.store.handlePlaybackPosition(sessionID: firstSession, position: 70, duration: 100)
+        XCTAssertTrue(env.health.samples.isEmpty, "The same failed session must not retry.")
+
+        let replaySession = UUID()
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil,
+                sessionID: replaySession
+            )
+        )
+        await env.store.handlePlaybackPosition(sessionID: replaySession, position: 60, duration: 100)
+
+        XCTAssertEqual(env.health.samples.count, 1)
+        XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
+    }
+
+    func testDelayedHealthFailureDoesNotSuppressNewReplaySession() async throws {
+        let env = try makeEnvironment()
+        env.health.saveError = HealthStoreError.notAuthorized
+        env.health.saveDelayNanoseconds = 80_000_000
+        env.client.result = sampleParsedFeed()
+        _ = await env.store.addFeed(urlString: "https://feeds.example.com/show.xml", username: "", password: "")
+        let feed = try XCTUnwrap(env.store.feeds.first)
+        let episode = try XCTUnwrap(feed.episodes.first)
+        let firstSession = UUID()
+
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil,
+                sessionID: firstSession
+            )
+        )
+
+        async let firstWrite: Void = env.store.handlePlaybackPosition(
+            sessionID: firstSession,
+            position: 60,
+            duration: 100
+        )
+        try await Task.sleep(nanoseconds: 20_000_000)
+
+        let replaySession = UUID()
+        env.store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: feed.id,
+                episodeID: episode.id,
+                title: episode.title,
+                isPlaying: true,
+                position: 60,
+                duration: 100,
+                artworkURL: nil,
+                sessionID: replaySession
+            )
+        )
+        await firstWrite
+        XCTAssertTrue(env.health.samples.isEmpty)
+
+        env.health.saveError = nil
+        env.health.saveDelayNanoseconds = 0
+        await env.store.handlePlaybackPosition(sessionID: replaySession, position: 60, duration: 100)
+
+        XCTAssertEqual(env.health.samples.count, 1)
         XCTAssertTrue(env.store.isPlayed(feedID: feed.id, episodeID: episode.id))
     }
 

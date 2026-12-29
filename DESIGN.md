@@ -34,6 +34,9 @@ Feeds are the top-level menu.
 
 The owner-supplied title image is shown at the top of this list.
 
+While the app launches, the system launch screen shows that same title
+image on a background that matches the artwork’s edges.
+
 The list supports pull to refresh, which reloads every subscribed feed.
 A plus button opens the add-feed sheet. Swiping a feed deletes it.
 
@@ -60,6 +63,9 @@ The player provides standard media controls for one episode:
 - play and pause
 - scrubbing forward and backward within that episode
 - 15-second skip backward and forward, clamped to the current episode
+
+Elapsed time at the start of an episode is shown as `0:00`. A missing or
+unknown episode length is still shown as “Unknown length”.
 
 Playback stops at the end of the episode. It never continues to another episode
 the way a playlist would. Lock-screen next/previous track commands are disabled.
@@ -123,6 +129,8 @@ minutes again. That outcome is accepted.
   same single-episode behavior as in-app controls.
 - Report a playback failure and stop showing the episode as playing.
   Pressing Play after a failure reloads the stream from the saved position.
+  If playback fails or pauses before a seek finishes, keep the requested
+  seek target instead of the player's temporary zero or previous playhead.
 - Pause and update the transport state when audio is interrupted. Resume
   after the interruption only if the episode was playing beforehand and the
   user did not pause, finish, or fail in the meantime.
@@ -138,6 +146,9 @@ Opening an already played episode starts it from the beginning.
 ## Mindful minutes and Apple Health
 
 Register mindful minutes with Apple Health using HealthKit mindful sessions.
+The app claims the HealthKit entitlement and does not claim HealthKit
+background delivery. Listening is credited from playback, not from HealthKit
+observer queries.
 
 Credit is based on intent to listen, not on uninterrupted playback:
 
@@ -151,7 +162,12 @@ Credit is based on intent to listen, not on uninterrupted playback:
 The Health permission prompt appears the first time the user starts playing an
 episode. If Health writing fails, the episode stays unplayed so a later listen
 can credit after permission is granted. The failure is shown once per
-listening session rather than on every playback tick.
+listening session rather than on every playback tick. A genuine replay,
+including Play after the episode ends from the player or lock screen, starts
+a new playback session and may retry the credit. Ordinary pause and resume
+keep the same session and do not retry. A Health write that fails after a
+replay has already started belongs to the earlier session and does not
+block the new one.
 
 A pending Health identifier is saved before the Health write so a crash
 cannot leave an untracked sample. Concurrent playback callbacks credit an
@@ -235,11 +251,22 @@ Use it as:
 
 - the app icon
 - a title image in the app
+- the launch-screen image
 
 Placement:
 
 - at the top of the feed list
 - as fallback artwork in the player when an episode has no artwork
+- centered on the launch screen
+
+The launch screen uses Info.plist `UILaunchScreen` keys rather than a
+storyboard. The launch image is drawn at 220 points, the same size as the
+feed-list title image, and its edges fade into a background sampled from
+the artwork so the square does not appear as a box. The feed list hides
+the default grouped scroll background and uses that same color, so the
+handoff from the launch screen does not jump to the system background.
+The feed list uses the dark color scheme so its labels stay readable on
+that background in both light and dark mode.
 
 The source file is `Artwork/title-art.png`. The asset catalog copies are
 derived from that file.
@@ -299,6 +326,8 @@ These items were open before implementation and are now decided:
 - Layout, typography, and other visual details: system SwiftUI fonts, inset
   grouped lists, title image at the top of the feed list, and a simple player
   with artwork, slider, play/pause, and 15-second skips.
+- Launch screen: Info.plist `UILaunchScreen` with the title art and a
+  matching edge background. No launch storyboard.
 - How the user enters a feed URL and optional credentials: an Add Feed sheet
   with an HTTPS URL field, optional username, and optional password.
 - Empty, loading, and error states: empty-list copy, a progress indicator while

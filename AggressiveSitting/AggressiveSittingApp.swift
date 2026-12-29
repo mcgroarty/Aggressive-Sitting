@@ -17,6 +17,9 @@ struct AggressiveSittingApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                // Paint the launch background behind the first window so
+                // the handoff from UILaunchScreen does not flash white.
+                .background(Color("LaunchBackground"))
                 .onAppear {
                     store.load()
                 }

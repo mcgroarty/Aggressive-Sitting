@@ -7,12 +7,28 @@
 import Foundation
 
 enum EpisodeFormatting {
-    /// Formats a duration as `H:MM:SS` or `M:SS`. Unknown lengths use the
-    /// recorded fallback string.
+    /// Formats elapsed playback time as `H:MM:SS` or `M:SS`.
+    ///
+    /// Zero is a real position, so the left end of the seek bar shows
+    /// `0:00` rather than the unknown-length fallback.
+    static func elapsedText(_ position: TimeInterval) -> String {
+        guard position.isFinite, position >= 0 else {
+            return "0:00"
+        }
+        return formatClock(position)
+    }
+
+    /// Formats a known episode length as `H:MM:SS` or `M:SS`. Missing,
+    /// zero, or out-of-range lengths use the recorded fallback string.
     static func lengthText(_ duration: TimeInterval?) -> String {
         guard let duration, duration.isFinite, duration > 0 else {
             return EpisodeMetadata.unknownLength
         }
+        return formatClock(duration)
+    }
+
+    /// Shared clock formatter. Callers decide whether zero is valid.
+    private static func formatClock(_ duration: TimeInterval) -> String {
         // `Int(Double)` traps when the value is outside Int's range, even
         // if the Double is finite. `Int(exactly:)` is the failable form.
         guard let total = Int(exactly: duration.rounded()) else {
