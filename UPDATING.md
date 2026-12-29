@@ -74,10 +74,14 @@ Two numbers identify a build:
 
 App Store Connect identifies a build by the bundle ID, the version, and the
 build string. For another upload of the same version, the build number must
-be higher than the last build Apple accepted for that version. The first
-upload can use build `1`. See
-[Upload builds](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/)
-and [App information](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/).
+be higher than every build Apple has already accepted for that version.
+Check the TestFlight tab for that highest uploaded build. The number in the
+project can be lower if an earlier upload was not committed. The first
+upload can use build `1`. If an upload fails, the same build number can be
+used again. See
+[Preparing your app for distribution](https://developer.apple.com/documentation/xcode/preparing-your-app-for-distribution),
+[Upload builds](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/),
+and [Build upload statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses/).
 
 To edit the numbers in Xcode:
 
@@ -227,9 +231,10 @@ and [TestFlight overview](https://developer.apple.com/help/app-store-connect/tes
 Repeat only these steps:
 
 1. Pull the latest `main`.
-2. Increase **Build**. Change **Version** only when you want a new
-   human-facing release number. Keep `project.yml` in sync with the Xcode
-   project.
+2. Set **Build** higher than the highest build already uploaded for that
+   version in App Store Connect. Change **Version** only when you want a
+   new human-facing release number. A new version may start its build
+   number over at `1`. Keep `project.yml` in sync with the Xcode project.
 3. Archive with the destination **Any iOS Device**, then **Product › Archive**.
 4. In the Organizer, distribute the newest archive with **TestFlight Internal Only**.
 5. After processing finishes, answer the export compliance questions if App
