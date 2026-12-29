@@ -13,6 +13,14 @@ final class EpisodeFormattingTests: XCTestCase {
         XCTAssertEqual(EpisodeFormatting.lengthText(1e20), EpisodeMetadata.unknownLength)
     }
 
+    func testZeroElapsedTimeDisplaysAsZero() {
+        // The seek thumb at the start of an episode is position 0, which
+        // is a real elapsed time, not an unknown length.
+        XCTAssertEqual(EpisodeFormatting.elapsedText(0), "0:00")
+        XCTAssertEqual(EpisodeFormatting.elapsedText(65), "1:05")
+        XCTAssertEqual(EpisodeFormatting.lengthText(1800), "30:00")
+    }
+
     func testDateOmitsTimeOfDay() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

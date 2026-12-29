@@ -44,4 +44,17 @@ enum PlaybackCallbackPolicy {
     static func shouldReloadAfterFailure(itemFailed: Bool) -> Bool {
         itemFailed
     }
+
+    /// Position to publish when playback fails.
+    ///
+    /// Before the initial seek completes, the player can still report 0.
+    /// The requested resume point stays authoritative until that seek
+    /// succeeds.
+    static func positionAfterFailure(
+        requestedPosition: TimeInterval,
+        playerPosition: TimeInterval,
+        seekPending: Bool
+    ) -> TimeInterval {
+        seekPending ? requestedPosition : playerPosition
+    }
 }

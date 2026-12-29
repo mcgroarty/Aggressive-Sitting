@@ -70,15 +70,7 @@ final class AppStore: ObservableObject {
         }
 
         player.onChange = { [weak self] snapshot in
-            guard let self else { return }
-            let wasPlaying = self.playback.isPlaying
-            self.playback = snapshot
-            // Any playing-to-paused transition, including lock-screen
-            // pause, must flush the latest resume position.
-            if wasPlaying && !snapshot.isPlaying {
-                self.persistResumePosition()
-                self.flushPersistence()
-            }
+            self?.applyPlaybackSnapshot(snapshot)
         }
         player.onFailure = { [weak self] message in
             self?.message = AppMessage(text: message)
@@ -412,7 +404,23 @@ final class AppStore: ObservableObject {
 
     /// Lets tests set the current episode without starting a network stream.
     func setPlaybackSnapshotForTesting(_ snapshot: PlaybackSnapshot) {
+        applyPlaybackSnapshot(snapshot)
+    }
+
+    /// Applies a player snapshot and clears a Health-failure marker when
+    /// the playback session changes. Pause/resume keeps the same session.
+    private func applyPlaybackSnapshot(_ snapshot: PlaybackSnapshot) {
+        let wasPlaying = playback.isPlaying
+        if snapshot.sessionID != playback.sessionID,
+           let feedID = snapshot.feedID,
+           let episodeID = snapshot.episodeID {
+            creditFailuresThisSession.remove(creditKey(feedID: feedID, episodeID: episodeID))
+        }
         playback = snapshot
+        if wasPlaying && !snapshot.isPlaying {
+            persistResumePosition()
+            flushPersistence()
+        }
     }
 
     private func creditIfNeeded(

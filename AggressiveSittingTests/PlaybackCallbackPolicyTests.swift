@@ -87,6 +87,25 @@ final class PlaybackCallbackPolicyTests: XCTestCase {
         )
     }
 
+    func testFailureDuringInitialSeekKeepsRequestedResumePoint() {
+        XCTAssertEqual(
+            PlaybackCallbackPolicy.positionAfterFailure(
+                requestedPosition: 42,
+                playerPosition: 0,
+                seekPending: true
+            ),
+            42
+        )
+        XCTAssertEqual(
+            PlaybackCallbackPolicy.positionAfterFailure(
+                requestedPosition: 42,
+                playerPosition: 45,
+                seekPending: false
+            ),
+            45
+        )
+    }
+
     func testInterruptionResumesOnlyWhenPlaybackWasActive() {
         XCTAssertTrue(
             PlaybackCallbackPolicy.shouldResumeAfterInterruption(

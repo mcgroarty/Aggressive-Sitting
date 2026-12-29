@@ -126,17 +126,21 @@ xcodebuild test \
 
 GitHub Actions builds the app for a generic iOS device and runs the unit tests
 on an iPhone simulator. The workflow runs on pull requests and on pushes to
-`main`, cancels superseded runs, and skips simulator diagnostic collection so
-a finished test run does not wait on `simctl diagnose`. Dependabot watches
-GitHub Actions and Swift package manifests.
+`main`, cancels superseded runs, uses a read-only `GITHUB_TOKEN`, and skips
+simulator diagnostic collection so a finished test run does not wait on
+`simctl diagnose`. Dependabot watches GitHub Actions and Swift package
+manifests.
 
 If Application Support cannot be opened, the app reports the failure and does
 not write listening state to temporary storage.
 
 Playback failures and Health errors are shown as alerts, including while the
 player sheet is open. After a stream failure, Play reloads the episode from
-the saved position. Cancelling Add Feed stops an in-flight add before it
-is saved.
+the saved position. If that failure happens before the initial seek finishes,
+the saved resume point is kept. A replay after a failed Health credit starts
+a new listening session and can try the credit again. The player shows
+`0:00` at the start of an episode. Cancelling Add Feed stops an in-flight
+add before it is saved.
 
 ## Privacy
 

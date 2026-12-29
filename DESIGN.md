@@ -61,6 +61,9 @@ The player provides standard media controls for one episode:
 - scrubbing forward and backward within that episode
 - 15-second skip backward and forward, clamped to the current episode
 
+Elapsed time at the start of an episode is shown as `0:00`. A missing or
+unknown episode length is still shown as “Unknown length”.
+
 Playback stops at the end of the episode. It never continues to another episode
 the way a playlist would. Lock-screen next/previous track commands are disabled.
 
@@ -123,6 +126,8 @@ minutes again. That outcome is accepted.
   same single-episode behavior as in-app controls.
 - Report a playback failure and stop showing the episode as playing.
   Pressing Play after a failure reloads the stream from the saved position.
+  If playback fails before the initial seek finishes, keep the requested
+  resume point instead of the player's temporary zero position.
 - Pause and update the transport state when audio is interrupted. Resume
   after the interruption only if the episode was playing beforehand and the
   user did not pause, finish, or fail in the meantime.
@@ -151,7 +156,10 @@ Credit is based on intent to listen, not on uninterrupted playback:
 The Health permission prompt appears the first time the user starts playing an
 episode. If Health writing fails, the episode stays unplayed so a later listen
 can credit after permission is granted. The failure is shown once per
-listening session rather than on every playback tick.
+listening session rather than on every playback tick. A genuine replay,
+including Play after the episode ends from the player or lock screen, starts
+a new playback session and may retry the credit. Ordinary pause and resume
+keep the same session and do not retry.
 
 A pending Health identifier is saved before the Health write so a crash
 cannot leave an untracked sample. Concurrent playback callbacks credit an

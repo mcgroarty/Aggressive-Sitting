@@ -199,8 +199,15 @@ final class PlaybackController: NSObject {
         }
         // After the item ends, AVPlayer stays parked at the duration.
         // Play must rewind or the completed episode cannot restart.
+        // A new session lets AppStore treat this as a fresh listen and
+        // retry a Health credit that failed earlier in the old session.
         if didReachEnd || isParkedAtEnd() {
             didReachEnd = false
+            sessionID = UUID()
+            snapshot.sessionID = sessionID
+            if let item = player.currentItem {
+                observeItem(item)
+            }
             performSeek(to: 0, startPlaybackIfWanted: true)
             return
         }
@@ -473,7 +480,13 @@ final class PlaybackController: NSObject {
         itemFailed = true
         resumeAfterInterruption = false
         snapshot.isPlaying = false
-        snapshot.position = currentSeconds()
+        // Until the initial seek finishes, the item may still report 0.
+        // Keep the requested resume point so a failure cannot erase it.
+        snapshot.position = PlaybackCallbackPolicy.positionAfterFailure(
+            requestedPosition: snapshot.position,
+            playerPosition: currentSeconds(),
+            seekPending: suppressPositionReports
+        )
         player.pause()
         publish()
         updateNowPlaying()
@@ -554,8 +567,9 @@ final class PlaybackController: NSObject {
         if headers.isEmpty {
             return AVURLAsset(url: audioURL)
         }
-        // `AVURLAssetHTTPHeaderFieldsKey` is the documented option for
-        // custom HTTP headers on a streaming asset.
+        // `AVURLAssetHTTPHeaderFieldsKey` is an undocumented AVFoundation
+        // option. Issue #4 tracks replacing it with a supported
+        // authentication path after device testing.
         return AVURLAsset(url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     }
 
