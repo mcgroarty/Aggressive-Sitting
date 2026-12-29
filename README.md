@@ -44,7 +44,9 @@ checked on that device.
 2. Open `AggressiveSitting.xcodeproj`.
 3. Select the **AggressiveSitting** target, then **Signing & Capabilities**.
 4. Choose your Apple developer team. The repository does not contain a team
-   identifier.
+   identifier. Automatic signing needs the HealthKit capability on the App ID.
+   Do not add HealthKit Background Delivery unless the app later starts using
+   observer queries.
 5. Connect an iPhone, select it as the run destination, and run the app.
 6. On the iPhone, trust the developer if iOS asks, and allow Health access
    when the app first starts playback.
@@ -71,7 +73,9 @@ XcodeGen.
 
 ### Capabilities used on device
 
-- HealthKit, for mindful sessions
+- HealthKit, for mindful sessions. The entitlements file claims
+  `com.apple.developer.healthkit` and omits HealthKit background delivery,
+  which the app does not use.
 - Background Modes: Audio, for lock-screen and background playback
 - Keychain / iCloud Keychain, for optional feed credentials
 

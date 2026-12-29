@@ -2,9 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!--
+	  HealthKit is required to write mindful sessions and to find them
+	  again when an episode is marked unplayed.
+
+	  Do not claim com.apple.developer.healthkit.background-delivery.
+	  That entitlement is only for HKObserverQuery updates while the app
+	  is in the background, which this app does not use. Enabling the
+	  HealthKit capability can put background-delivery=true in the
+	  provisioning profile allowlist. Claiming the key with a different
+	  value, including false, can fail automatic signing on a device.
+	  Extra allowlist entries that the app does not claim are fine.
+	-->
 	<key>com.apple.developer.healthkit</key>
 	<true/>
-	<key>com.apple.developer.healthkit.background-delivery</key>
-	<false/>
 </dict>
 </plist>

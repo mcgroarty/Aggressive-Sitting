@@ -143,6 +143,9 @@ Opening an already played episode starts it from the beginning.
 ## Mindful minutes and Apple Health
 
 Register mindful minutes with Apple Health using HealthKit mindful sessions.
+The app claims the HealthKit entitlement and does not claim HealthKit
+background delivery. Listening is credited from playback, not from HealthKit
+observer queries.
 
 Credit is based on intent to listen, not on uninterrupted playback:
 
