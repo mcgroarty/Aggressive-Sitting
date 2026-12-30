@@ -35,7 +35,8 @@ checked on that device.
   the end of the episode and does not continue to another episode.
 - Show a transcript from the player when the feed provides WebVTT, SubRip,
   or plain text. Timed transcripts highlight the current sentence and can
-  seek by tapping a sentence.
+  seek by tapping a sentence. If cues overlap, the most recently started
+  active sentence stays highlighted.
 - Keep playing in the background and from the lock screen, still one episode
   at a time.
 - Credit the full episode length as mindful minutes in Apple Health once
@@ -113,7 +114,8 @@ The app is native Swift with SwiftUI and Apple frameworks only.
 3. **Player** — streams the selected episode and exposes transport controls in
    the app, in the background, and on the lock screen. When the feed lists a
    supported transcript, a Transcript button opens the script. Timed cues
-   follow the player position.
+   follow the player position. When cues overlap, the most recently started
+   active cue is highlighted.
 4. **Local state** — feeds, episode played status, resume positions, and
    transcript links stored as JSON in Application Support so they are
    included in iCloud device backups. Transcript text is fetched on demand

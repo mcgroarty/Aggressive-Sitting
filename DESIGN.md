@@ -80,8 +80,10 @@ episode is loaded.
 
 When the current episode lists a supported transcript, the player shows a
 Transcript button. A timed transcript highlights the sentence that matches
-the player’s position. Highlighting is sentence-level, because the feed’s
-timings are one cue per sentence. Word-level highlighting is out of scope.
+the player’s position. If several cues overlap, the most recently started
+active cue is highlighted, so a sentence stays highlighted while any cue
+is active. Highlighting is sentence-level, because the feed’s timings are
+one cue per sentence. Word-level highlighting is out of scope.
 The transcript scrolls to keep the current sentence visible until the user
 scrolls manually. A Follow button resumes that automatic scrolling. Tapping
 a sentence seeks to its start through the same seek path as scrubbing, so
@@ -384,10 +386,12 @@ These items were open before implementation and are now decided:
 - Transcripts: collect every `podcast:transcript` link and persist the
   links with the episode. Choose format by MIME type, not by `rel`:
   `text/vtt`, then `application/x-subrip`, then `text/plain`. Ignore
-  `text/html`, Podcast Index JSON, and other unsupported types. If a timed
-  file fails to download or parse, fall back to plain text. Fetch on
-  demand, keep only an in-memory cache, and reject files larger than 1 MiB.
-  Highlighting follows sentence-level cue times. Credentialed same-host episode audio uses a
+  `text/html`, Podcast Index JSON, and other unsupported types. Try every
+  candidate in that order, including later links of the same format, and
+  fall back to plain text only after timed files fail. Fetch on demand,
+  keep a small in-memory cache keyed by feed and transcript URL, and
+  reject files larger than 1 MiB. Highlighting follows sentence-level cue
+  times. When cues overlap, highlight the most recently started active cue. Credentialed same-host episode audio uses a
   custom-scheme resource loader backed by URLSession; redirects are checked
   individually and authorization is recalculated for each destination.
   Other episode audio retains the normal AVFoundation path.

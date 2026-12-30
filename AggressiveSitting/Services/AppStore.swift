@@ -23,6 +23,13 @@ enum TranscriptViewState: Equatable {
     case failed
 }
 
+/// Identifies one transcript load. The episode ID alone is not unique,
+/// because two feeds can reuse the same GUID.
+private struct TranscriptLoadKey: Equatable {
+    var feedID: UUID
+    var episodeID: String
+}
+
 /// Main app state. `@MainActor` means every method runs on the UI thread,
 /// similar to requiring that a C++ GUI object is only touched from the
 /// message loop thread.
@@ -46,9 +53,10 @@ final class AppStore: ObservableObject {
     let artworkCache: ArtworkCache
     let player: PlaybackController
     private let transcriptLoader: TranscriptLoader
-    /// Episode ID whose transcript load is in flight or already shown.
+    /// Feed and episode whose transcript load is in flight or already shown.
+    /// Episode IDs can repeat across feeds, so both values are required.
     /// A late download for a previous episode must not replace this one.
-    private var transcriptEpisodeID: String?
+    private var transcriptLoadKey: TranscriptLoadKey?
 
     private var snapshot = AppSnapshot()
     private var healthAuthorizationRequested = false
@@ -379,11 +387,12 @@ final class AppStore: ObservableObject {
         guard let (feed, episode) = currentEpisode(),
               TranscriptSelector.hasSupportedTranscript(episode.transcripts)
         else {
-            transcriptEpisodeID = nil
+            transcriptLoadKey = nil
             transcriptState = .unavailable
             return
         }
-        if transcriptEpisodeID == episode.id {
+        let key = TranscriptLoadKey(feedID: feed.id, episodeID: episode.id)
+        if transcriptLoadKey == key {
             switch transcriptState {
             case .timed, .plain, .loading:
                 return
@@ -391,7 +400,7 @@ final class AppStore: ObservableObject {
                 break
             }
         }
-        transcriptEpisodeID = episode.id
+        transcriptLoadKey = key
         transcriptState = .loading
         let creds = try? credentials.credentials(for: feed.id)
         let parsed = await transcriptLoader.load(
@@ -399,7 +408,7 @@ final class AppStore: ObservableObject {
             feedURL: feed.url,
             credentials: creds
         )
-        guard transcriptEpisodeID == episode.id else { return }
+        guard transcriptLoadKey == key else { return }
         switch parsed {
         case .timed(let cues):
             transcriptState = .timed(cues)

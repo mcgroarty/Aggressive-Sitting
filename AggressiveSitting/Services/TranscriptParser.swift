@@ -131,29 +131,41 @@ enum TranscriptParser {
 
     /// Parses SubRip. Hours may be omitted. The decimal mark is a comma,
     /// but a period is accepted too so a slightly nonstandard file still loads.
+    ///
+    /// A separator is any line that is empty or only spaces and tabs. Splitting
+    /// on `"\n\n"` alone would miss those lines and glue the next cue onto
+    /// the previous sentence.
     static func parseSRT(_ raw: String) -> [TranscriptCue]? {
         let text = stripBOM(raw).replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
-        let blocks = text.components(separatedBy: "\n\n")
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var cues: [TranscriptCue] = []
-        for block in blocks {
-            let lines = block.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            guard !lines.isEmpty else { continue }
-            // The first line is often a cue number. If it is not a timing
-            // line, the timing line is the next one.
-            let timingIndex = lines[0].contains("-->") ? 0 : 1
-            guard timingIndex < lines.count else { continue }
-            let separator: Character = lines[timingIndex].contains(",") ? "," : "."
-            guard let timing = parseTimingLine(lines[timingIndex], decimalSeparator: separator) else {
+        var index = 0
+        while index < lines.count {
+            if isBlank(lines[index]) {
+                index += 1
                 continue
             }
-            let cueText = cleanedCueText(lines.dropFirst(timingIndex + 1).joined(separator: " "))
+            var block: [String] = []
+            while index < lines.count && !isBlank(lines[index]) {
+                block.append(lines[index])
+                index += 1
+            }
+            // The first line is often a cue number. If it is not a timing
+            // line, the timing line is the next one.
+            let timingIndex = block[0].contains("-->") ? 0 : 1
+            guard timingIndex < block.count else { continue }
+            let separator: Character = block[timingIndex].contains(",") ? "," : "."
+            guard let timing = parseTimingLine(block[timingIndex], decimalSeparator: separator) else {
+                continue
+            }
+            let cueText = cleanedCueText(block.dropFirst(timingIndex + 1).joined(separator: " "))
             guard !cueText.isEmpty, timing.end >= timing.start else { continue }
             cues.append(TranscriptCue(id: cues.count, start: timing.start, end: timing.end, text: cueText))
         }
         guard !cues.isEmpty else { return nil }
-        // Lookup uses binary search, so cues must be ordered by start.
+        // Lookup walks backward from the latest start, so cues must be
+        // ordered by start.
         return cues.sorted { $0.start < $1.start }.enumerated().map { offset, cue in
             var copy = cue
             copy.id = offset
@@ -163,12 +175,15 @@ enum TranscriptParser {
 
     /// Finds the cue that should be highlighted at `time`.
     ///
-    /// Cues are sorted by start. The search is binary, so a long transcript
-    /// stays cheap on every playback tick. A cue is current from its start
-    /// up to, but not including, its end. At an exact boundary the next cue
-    /// wins. A gap between cues highlights nothing.
+    /// A cue is active from its start up to, but not including, its end.
+    /// When several cues overlap, the most recently started active cue wins.
+    /// That keeps one sentence highlighted and avoids an empty highlight
+    /// while an earlier, longer cue is still active. A gap with no active
+    /// cue highlights nothing.
     static func cueIndex(at time: TimeInterval, in cues: [TranscriptCue]) -> Int? {
         guard time.isFinite, !cues.isEmpty else { return nil }
+        // Binary search finds the last cue whose start is <= time. Cues are
+        // sorted by start, so every earlier cue is a candidate for overlap.
         var low = 0
         var high = cues.count - 1
         var candidate: Int?
@@ -181,10 +196,17 @@ enum TranscriptParser {
                 high = mid - 1
             }
         }
-        guard let candidate else { return nil }
-        let cue = cues[candidate]
-        guard time < cue.end else { return nil }
-        return candidate
+        guard var index = candidate else { return nil }
+        // Walk backward from the latest start. The first cue that still
+        // contains `time` is the most recently started active cue.
+        while index >= 0 {
+            let cue = cues[index]
+            if cue.start <= time && time < cue.end {
+                return index
+            }
+            index -= 1
+        }
+        return nil
     }
 
     // MARK: - Timing
@@ -231,6 +253,9 @@ enum TranscriptParser {
             seconds = numbers[1]
         }
         guard minutes < 60, seconds < 60 else { return nil }
+        // Hours are unbounded in a text file. Reject a value that cannot be
+        // turned into seconds without overflowing `Int`, which would trap.
+        guard hours <= Int.max / 3600 else { return nil }
 
         var fraction = 0.0
         if pieces.count == 2 {
@@ -244,9 +269,25 @@ enum TranscriptParser {
             fraction = Double(millis) / scale
         }
 
-        let total = Double(hours * 3600 + minutes * 60 + seconds) + fraction
+        // Checked arithmetic is the Swift equivalent of testing a C multiply
+        // before it wraps. A rejected timestamp skips that cue; it does not
+        // crash the player.
+        let hourSeconds = hours.multipliedReportingOverflow(by: 3600)
+        let minuteSeconds = minutes.multipliedReportingOverflow(by: 60)
+        if hourSeconds.overflow || minuteSeconds.overflow { return nil }
+        let hourPlusMinute = hourSeconds.partialValue.addingReportingOverflow(minuteSeconds.partialValue)
+        if hourPlusMinute.overflow { return nil }
+        let wholeSeconds = hourPlusMinute.partialValue.addingReportingOverflow(seconds)
+        if wholeSeconds.overflow { return nil }
+
+        let total = Double(wholeSeconds.partialValue) + fraction
         guard total.isFinite else { return nil }
         return total
+    }
+
+    /// True when a line is empty or contains only spaces and tabs.
+    private static func isBlank(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     // MARK: - Text cleanup

@@ -23,13 +23,29 @@ enum TranscriptLoadError: Error, Equatable {
 
 /// Loads the best transcript for one episode.
 ///
-/// Timed files are tried first. If a timed download or parse fails, the
-/// loader falls back to plain text when the feed provided one.
-final class TranscriptLoader {
+/// This is an actor, so cache reads and writes cannot overlap. A plain
+/// class would let two downloads resume on different threads and mutate
+/// the same Swift dictionary, which is not thread-safe.
+///
+/// Timed files are tried first, then plain text. Every candidate in that
+/// order is attempted until one downloads and parses.
+actor TranscriptLoader {
+    /// Keep only a few recent transcripts. Each file is already capped at
+    /// 1 MiB, and a small count limit is enough for the episode in the
+    /// player plus a few recently opened ones. An unbounded dictionary
+    /// would grow for the life of the process as the owner browses feeds.
+    static let cacheLimit = 8
+
     private let fetcher: TranscriptFetching
-    /// In-memory cache keyed by transcript URL. It lasts for this process
-    /// only, which is enough to reopen the player without fetching again.
+    /// Parsed transcripts keyed by feed URL and transcript URL.
     private var cache: [String: ParsedTranscript] = [:]
+    /// Cache keys from least recently used to most recently used.
+    private var recentKeys: [String] = []
+    /// Callers waiting for a download that is already running for a cache
+    /// key. The first caller performs the fetch; later callers suspend here
+    /// and receive the same result. This is the actor equivalent of a
+    /// condition variable: the waiter sleeps until the fetch finishes.
+    private var waiters: [String: [CheckedContinuation<ParsedTranscript?, Never>]] = [:]
 
     init(fetcher: TranscriptFetching) {
         self.fetcher = fetcher
@@ -40,26 +56,13 @@ final class TranscriptLoader {
         feedURL: URL,
         credentials: FeedCredentials?
     ) async -> ParsedTranscript? {
-        let candidates = TranscriptSelector.ranked(transcripts)
-        guard !candidates.isEmpty else { return nil }
-
-        var plainFallback: EpisodeTranscript?
-        for candidate in candidates {
-            let format = TranscriptFormat.normalized(candidate.type)
-            if format == .plain {
-                // Keep the first plain link and try it only after timed
-                // files have failed.
-                if plainFallback == nil {
-                    plainFallback = candidate
-                }
-                continue
-            }
+        // `ranked` already places VTT, then SRT, then plain text. Trying
+        // every entry means a failed first plain-text link does not hide a
+        // later one, and a failed first VTT does not hide a second VTT.
+        for candidate in TranscriptSelector.ranked(transcripts) {
             if let parsed = await loadOne(candidate, feedURL: feedURL, credentials: credentials) {
                 return parsed
             }
-        }
-        if let plainFallback {
-            return await loadOne(plainFallback, feedURL: feedURL, credentials: credentials)
         }
         return nil
     }
@@ -69,24 +72,56 @@ final class TranscriptLoader {
         feedURL: URL,
         credentials: FeedCredentials?
     ) async -> ParsedTranscript? {
-        let key = transcript.url.absoluteString
+        // Include the feed URL so two feeds that reuse a path cannot share
+        // a cache entry that was fetched with the other feed's credentials.
+        let key = feedURL.absoluteString + "\n" + transcript.url.absoluteString
         if let cached = cache[key] {
+            remember(key)
             return cached
         }
+        if waiters[key] != nil {
+            return await withCheckedContinuation { continuation in
+                waiters[key, default: []].append(continuation)
+            }
+        }
+        // An empty waiter list marks this key as in flight before the
+        // download suspends. A second caller then waits instead of fetching.
+        waiters[key] = []
+
+        let parsed: ParsedTranscript?
         do {
             let data = try await fetcher.fetchTranscriptData(
                 url: transcript.url,
                 feedURL: feedURL,
                 credentials: credentials
             )
-            guard let parsed = TranscriptParser.parse(data: data, type: transcript.type) else {
-                return nil
-            }
-            cache[key] = parsed
-            return parsed
+            parsed = TranscriptParser.parse(data: data, type: transcript.type)
         } catch {
-            return nil
+            parsed = nil
         }
+        if let parsed {
+            store(parsed, for: key)
+        }
+        let pending = waiters.removeValue(forKey: key) ?? []
+        for continuation in pending {
+            continuation.resume(returning: parsed)
+        }
+        return parsed
+    }
+
+    private func store(_ parsed: ParsedTranscript, for key: String) {
+        cache[key] = parsed
+        remember(key)
+        while recentKeys.count > Self.cacheLimit {
+            let oldest = recentKeys.removeFirst()
+            cache.removeValue(forKey: oldest)
+        }
+    }
+
+    /// Moves `key` to the most-recently-used end of the list.
+    private func remember(_ key: String) {
+        recentKeys.removeAll { $0 == key }
+        recentKeys.append(key)
     }
 }
 

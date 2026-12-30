@@ -15,6 +15,13 @@ struct PlayerView: View {
     @State private var artworkImage: UIImage?
     @State private var showingTranscript = false
 
+    /// Feed and episode together. Episode IDs can repeat across feeds.
+    private var transcriptTaskID: String {
+        let feed = store.playback.feedID?.uuidString ?? ""
+        let episode = store.playback.episodeID ?? ""
+        return feed + "|" + episode
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 24) {
@@ -116,7 +123,7 @@ struct PlayerView: View {
             .task(id: store.playback.artworkURL) {
                 await loadArtwork()
             }
-            .task(id: store.playback.episodeID) {
+            .task(id: transcriptTaskID) {
                 await store.loadTranscriptForCurrentEpisode()
             }
             .sheet(isPresented: $showingTranscript) {

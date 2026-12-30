@@ -15,6 +15,13 @@ struct TranscriptView: View {
     /// A manual drag turns this off until the user taps Follow.
     @State private var isFollowing = true
 
+    /// Feed and episode together. Episode IDs can repeat across feeds.
+    private var transcriptTaskID: String {
+        let feed = store.playback.feedID?.uuidString ?? ""
+        let episode = store.playback.episodeID ?? ""
+        return feed + "|" + episode
+    }
+
     var body: some View {
         NavigationStack {
             content
@@ -34,7 +41,7 @@ struct TranscriptView: View {
                     }
                 }
         }
-        .task(id: store.playback.episodeID) {
+        .task(id: transcriptTaskID) {
             isFollowing = true
             await store.loadTranscriptForCurrentEpisode()
         }
