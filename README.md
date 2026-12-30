@@ -7,6 +7,11 @@ Health.
 The first complete version is implemented. Open `AggressiveSitting.xcodeproj`
 in Xcode, select a signing team, and install the app on an iPhone.
 
+To put the app on that iPhone through TestFlight internal testing, follow
+[UPDATING.md](UPDATING.md). That path is for personal use and does not
+publish the app. Current App Store Connect uploads of an iOS app must be
+built with Xcode 26 or later.
+
 Product requirements and design decisions live in [DESIGN.md](DESIGN.md).
 Coding agents should follow [AGENTS.md](AGENTS.md).
 
@@ -50,6 +55,16 @@ checked on that device.
 5. Connect an iPhone, select it as the run destination, and run the app.
 6. On the iPhone, trust the developer if iOS asks, and allow Health access
    when the app first starts playback.
+
+A development install from Xcode needs Developer Mode and lasts only as long
+as its development provisioning profile. [UPDATING.md](UPDATING.md) describes
+the other personal install path: archive the app, upload it as TestFlight
+Internal Only, and install that build from the TestFlight app. Creating the
+App Store Connect record and uploading an internal build does not publish
+the app. The app `Info.plist` sets `ITSAppUsesNonExemptEncryption` to false
+because the only encryption is HTTPS and the Keychain, both provided by iOS.
+That declaration lets App Store Connect skip the export-compliance questions
+on upload.
 
 The committed bundle identifier is `me.mcgroarty.aggressive-sitting`. The unit
 test bundle identifier is `me.mcgroarty.aggressive-sitting.tests`. Keep the app
@@ -200,6 +215,7 @@ identifier `me.mcgroarty.aggressive-sitting`.
 | --- | --- |
 | [DESIGN.md](DESIGN.md) | Agreed requirements and design decisions |
 | [README.md](README.md) | Human overview, setup, usage, and architecture |
+| [UPDATING.md](UPDATING.md) | Personal TestFlight install and later updates |
 | [AGENTS.md](AGENTS.md) | Instructions for coding agents |
 | [CLAUDE.md](CLAUDE.md) | Pointer so Claude Code loads `AGENTS.md` |
 | [.cursor/rules/read-design-docs.mdc](.cursor/rules/read-design-docs.mdc) | Always-applied Cursor / Grok Build rule |
