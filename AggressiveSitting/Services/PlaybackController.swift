@@ -81,6 +81,7 @@ final class PlaybackController: NSObject {
     private var failureObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
+    private var audioResourceLoader: EpisodeAudioResourceLoader?
     private var snapshot = PlaybackSnapshot.idle
     private var feedURL: URL?
     private var credentials: FeedCredentials?
@@ -120,6 +121,9 @@ final class PlaybackController: NSObject {
     }
 
     deinit {
+        // URLSession retains its delegate until invalidation. Release the
+        // loader's session even if the controller is destroyed while loaded.
+        audioResourceLoader?.invalidate()
         // `deinit` is the destructor. Observers must be removed or the
         // player would call into a freed object.
         if let timeObserver {
@@ -145,6 +149,15 @@ final class PlaybackController: NSObject {
         credentials: FeedCredentials?,
         startAt: TimeInterval
     ) {
+        guard
+            CredentialPolicy.isAllowedFeedURL(feed.url),
+            CredentialPolicy.isHTTPSURL(episode.audioURL)
+        else {
+            stopAndReset()
+            onFailure?("Could not play this episode.")
+            return
+        }
+
         self.feedURL = feed.url
         self.credentials = credentials
         currentEpisode = episode
@@ -157,7 +170,13 @@ final class PlaybackController: NSObject {
         resumeAfterInterruption = false
         activateAudioSession()
 
-        let asset = makeAsset(for: episode.audioURL, feedURL: feed.url, credentials: credentials)
+        audioResourceLoader?.invalidate()
+        audioResourceLoader = nil
+        guard let asset = makeAsset(for: episode.audioURL, feedURL: feed.url, credentials: credentials) else {
+            stopAndReset()
+            onFailure?("Could not play this episode.")
+            return
+        }
         let item = AVPlayerItem(asset: asset)
         player.replaceCurrentItem(with: item)
         observeItem(item)
@@ -315,6 +334,8 @@ final class PlaybackController: NSObject {
         sessionID = UUID()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        audioResourceLoader?.invalidate()
+        audioResourceLoader = nil
         snapshot = .idle
         pendingSeekPosition = nil
         suppressPositionReports = false
@@ -586,27 +607,34 @@ final class PlaybackController: NSObject {
         return currentSeconds() >= duration - 0.25
     }
 
-    /// Builds an asset, attaching credentials only for same-host HTTPS audio.
-    private func makeAsset(for audioURL: URL, feedURL: URL, credentials: FeedCredentials?) -> AVURLAsset {
-        var headers: [String: String] = [:]
-        if
-            let credentials,
-            !credentials.isEmpty,
-            CredentialPolicy.shouldSendCredentials(feedURL: feedURL, assetURL: audioURL),
-            let header = CredentialPolicy.basicAuthorizationHeader(
-                username: credentials.username,
-                password: credentials.password
-            )
-        {
-            headers["Authorization"] = header
+    /// Only credentialed same-host audio needs the custom scheme. Public and
+    /// off-host audio keep AVFoundation's normal networking and routing path.
+    func makeAsset(
+        for audioURL: URL,
+        feedURL: URL,
+        credentials: FeedCredentials?
+    ) -> AVURLAsset? {
+        guard
+            CredentialPolicy.isAllowedFeedURL(feedURL),
+            CredentialPolicy.isHTTPSURL(audioURL)
+        else {
+            return nil
         }
-        if headers.isEmpty {
+        guard CredentialPolicy.authorizationHeader(
+            feedURL: feedURL, assetURL: audioURL, credentials: credentials
+        ) != nil else {
             return AVURLAsset(url: audioURL)
         }
-        // `AVURLAssetHTTPHeaderFieldsKey` is an undocumented AVFoundation
-        // option. Issue #4 tracks replacing it with a supported
-        // authentication path after device testing.
-        return AVURLAsset(url: audioURL, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        guard var components = URLComponents(url: audioURL, resolvingAgainstBaseURL: false) else { return nil }
+        components.scheme = EpisodeAudioResourceLoader.customScheme
+        guard let customURL = components.url else { return nil }
+
+        let loader = EpisodeAudioResourceLoader(feedURL: feedURL, credentials: credentials)
+        let asset = AVURLAsset(url: customURL)
+        loader.install(on: asset)
+        // AVAssetResourceLoader's delegate is weak; retain it for the item.
+        audioResourceLoader = loader
+        return asset
     }
 
     private func updateNowPlaying() {

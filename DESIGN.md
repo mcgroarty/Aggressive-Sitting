@@ -122,6 +122,25 @@ minutes again. That outcome is accepted.
 ## Playback
 
 - Stream episodes; do not require offline copies.
+- Load credentialed same-host episode audio with the supported
+  `AVAssetResourceLoader` API and `URLSession`, not undocumented AVFoundation
+  HTTP-header options. Public, empty-credential, and off-host audio retain the
+  normal `AVURLAsset` path. For resource-loader audio, validate
+  every requested URL and redirect as HTTPS, and attach feed credentials only
+  when the current request is to the feed's exact host. Reject HTTPS-to-HTTP
+  redirects. Stream byte ranges so seeking does not require buffering the
+  complete episode before playback.
+- For protected audio, advertise emulated seeking when a full response has
+  a known length. Supply only recognized audiovisual content types, using the
+  file extension when the MIME type is generic or unrecognized. Fail metadata
+  requests with unknown resource length and open-ended streams that finish
+  before the known resource end; do not report them as successful completion.
+  Accept only 200 and 206 responses, request identity encoding so byte
+  offsets match delivered audio, remember a resource length learned by an
+  earlier request, and fall back to the original URL's extension for the
+  content type after a redirect.
+  When a server ignores Range and the loader must discard a prefix, it logs an
+  error so the owner can tell whether a shared-stream design is ever needed.
 - Keep playback and seeking inside the current episode.
 - Stop at the end of the episode. Do not auto-advance.
 - Support background playback.
@@ -341,7 +360,10 @@ These items were open before implementation and are now decided:
   HTTPS audio enclosure. Fill in duration from the stream when the feed
   omitted it. Overflowing or out-of-range durations are treated as unknown.
 - Transport policy: HTTPS only for feeds and assets. No App Transport
-  Security exceptions.
+  Security exceptions. Credentialed same-host episode audio uses a
+  custom-scheme resource loader backed by URLSession; redirects are checked
+  individually and authorization is recalculated for each destination.
+  Other episode audio retains the normal AVFoundation path.
 - Missing Health sample on withdrawal: keep the association when the result
   is ambiguous because of permissions or errors; clear played state when an
   authorized successful query finds no sample. HealthKit cannot distinguish
