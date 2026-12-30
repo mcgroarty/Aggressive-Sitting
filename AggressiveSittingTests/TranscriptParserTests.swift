@@ -110,6 +110,40 @@ final class TranscriptParserTests: XCTestCase {
         XCTAssertEqual(cues.map(\.text), ["First sentence.", "Second sentence."])
     }
 
+    func testVTTHeaderLinesDoNotHideTheFirstCue() throws {
+        let vtt = """
+        WEBVTT
+        Kind: captions
+        Language: en
+
+        00:00:01.000 --> 00:00:02.000
+        First sentence.
+        """
+        let cues = try XCTUnwrap(TranscriptParser.parseVTT(vtt))
+        XCTAssertEqual(cues.map(\.text), ["First sentence."])
+    }
+
+    func testVTTIdentifierOnlyBlockDoesNotHideTheNextCue() throws {
+        let vtt = """
+        WEBVTT
+
+        unused-id
+
+        00:00:01.000 --> 00:00:02.000
+        Kept sentence.
+        """
+        let cues = try XCTUnwrap(TranscriptParser.parseVTT(vtt))
+        XCTAssertEqual(cues.map(\.text), ["Kept sentence."])
+    }
+
+    func testVTTEntitiesDecodeInOnePass() {
+        XCTAssertEqual(TranscriptParser.unescapeEntities("Sit&nbsp;quietly"), "Sit\u{00A0}quietly")
+        XCTAssertEqual(TranscriptParser.unescapeEntities("&lrm;left&rlm;"), "\u{200E}left\u{200F}")
+        // One pass leaves the escaped less-than sign. A second pass would
+        // turn it into `<`.
+        XCTAssertEqual(TranscriptParser.unescapeEntities("&amp;lt;"), "&lt;")
+    }
+
     func testCueLookupUsesStartInclusiveAndEndExclusiveBoundaries() {
         let cues = [
             TranscriptCue(id: 0, start: 0, end: 2, text: "One"),
@@ -192,6 +226,7 @@ final class TranscriptParserTests: XCTestCase {
         let loader = TranscriptLoader(fetcher: fetcher)
         let parsed = await loader.load(
             transcripts: [vtt, plain],
+            feedID: UUID(),
             feedURL: URL(string: "https://feeds.example.com/show.xml")!,
             credentials: nil
         )
@@ -218,6 +253,7 @@ final class TranscriptParserTests: XCTestCase {
         let loader = TranscriptLoader(fetcher: fetcher)
         let parsed = await loader.load(
             transcripts: [firstPlain, secondPlain],
+            feedID: UUID(),
             feedURL: URL(string: "https://feeds.example.com/show.xml")!,
             credentials: nil
         )
@@ -257,6 +293,7 @@ final class TranscriptParserTests: XCTestCase {
         let loader = TranscriptLoader(fetcher: fetcher)
         let parsed = await loader.load(
             transcripts: [firstVTT, secondVTT, plain],
+            feedID: UUID(),
             feedURL: URL(string: "https://feeds.example.com/show.xml")!,
             credentials: nil
         )
@@ -269,6 +306,7 @@ final class TranscriptParserTests: XCTestCase {
 
     func testLoaderCacheEvictsTheLeastRecentlyUsedTranscript() async {
         let feedURL = URL(string: "https://feeds.example.com/show.xml")!
+        let feedID = UUID()
         var transcripts: [EpisodeTranscript] = []
         var payloads: [URL: Data] = [:]
         // One more transcript than the cache can hold.
@@ -282,14 +320,15 @@ final class TranscriptParserTests: XCTestCase {
         let fetcher = FakeTranscriptFetcher(payloads: payloads)
         let loader = TranscriptLoader(fetcher: fetcher)
         for transcript in transcripts {
-            _ = await loader.load(transcripts: [transcript], feedURL: feedURL, credentials: nil)
+            _ = await loader.load(transcripts: [transcript], feedID: feedID, feedURL: feedURL, credentials: nil)
         }
         // The first file was pushed out, so loading it again fetches again.
-        _ = await loader.load(transcripts: [transcripts[0]], feedURL: feedURL, credentials: nil)
+        _ = await loader.load(transcripts: [transcripts[0]], feedID: feedID, feedURL: feedURL, credentials: nil)
         XCTAssertEqual(fetcher.requested.filter { $0 == transcripts[0].url }.count, 2)
         // The newest file is still cached.
         _ = await loader.load(
             transcripts: [transcripts[TranscriptLoader.cacheLimit]],
+            feedID: feedID,
             feedURL: feedURL,
             credentials: nil
         )
@@ -312,16 +351,79 @@ final class TranscriptParserTests: XCTestCase {
         let loader = TranscriptLoader(fetcher: fetcher)
         _ = await loader.load(
             transcripts: [transcript],
+            feedID: UUID(),
             feedURL: URL(string: "https://feeds.example.com/one.xml")!,
             credentials: nil
         )
         _ = await loader.load(
             transcripts: [transcript],
+            feedID: UUID(),
             feedURL: URL(string: "https://feeds.example.com/two.xml")!,
             credentials: nil
         )
         // Same transcript URL, different feeds: the second feed must fetch.
         XCTAssertEqual(fetcher.requested, [transcript.url, transcript.url])
+    }
+
+    func testInvalidatingAFeedDropsCacheAndIgnoresALateDownload() async {
+        let transcript = EpisodeTranscript(
+            url: URL(string: "https://feeds.example.com/ep.txt")!,
+            type: "text/plain",
+            language: "en",
+            rel: nil
+        )
+        let feedID = UUID()
+        let feedURL = URL(string: "https://feeds.example.com/show.xml")!
+        let fetcher = HoldingTranscriptFetcher(payload: Data("Old script.".utf8))
+        let loader = TranscriptLoader(fetcher: fetcher)
+
+        let loadTask = Task {
+            await loader.load(
+                transcripts: [transcript],
+                feedID: feedID,
+                feedURL: feedURL,
+                credentials: nil
+            )
+        }
+        await fetcher.waitUntilStarted()
+        loader.invalidate(feedID: feedID)
+        fetcher.release()
+        let late = await loadTask.value
+        XCTAssertNil(late)
+
+        fetcher.payload = Data("New script.".utf8)
+        let reloaded = await loader.load(
+            transcripts: [transcript],
+            feedID: UUID(),
+            feedURL: feedURL,
+            credentials: nil
+        )
+        XCTAssertEqual(reloaded, .plain("New script."))
+        XCTAssertEqual(fetcher.requestCount, 2)
+    }
+
+    func testOversizedTranscriptDownloadIsCancelled() async throws {
+        OversizedTranscriptProtocol.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OversizedTranscriptProtocol.self]
+        let client = TranscriptClient(configuration: configuration)
+        do {
+            _ = try await client.fetchTranscriptData(
+                url: URL(string: "https://feeds.example.com/big.txt")!,
+                feedURL: URL(string: "https://feeds.example.com/show.xml")!,
+                credentials: nil
+            )
+            XCTFail("Expected the size cap to reject the download")
+        } catch let error as TranscriptLoadError {
+            XCTAssertEqual(error, .tooLarge)
+        }
+        // The stub records cancellation. Give the session a moment to
+        // deliver stopLoading after invalidateAndCancel.
+        let deadline = Date().addingTimeInterval(2)
+        while !OversizedTranscriptProtocol.wasStopped && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(OversizedTranscriptProtocol.wasStopped)
     }
 }
 
@@ -416,6 +518,82 @@ final class TranscriptIdentityTests: XCTestCase {
         await store.loadTranscriptForCurrentEpisode()
         XCTAssertEqual(store.transcriptState, .plain("Second feed script."))
     }
+
+    func testRemovingAndReaddingTheSameFeedDoesNotReuseTheOldTranscript() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AggressiveSittingTranscriptReadd-\(UUID().uuidString)", isDirectory: true)
+        let transcript = EpisodeTranscript(
+            url: URL(string: "https://feeds.example.com/ep.txt")!,
+            type: "text/plain",
+            language: "en",
+            rel: nil
+        )
+        let feedURL = URL(string: "https://feeds.example.com/show.xml")!
+        let client = FeedClientByURL(feeds: [
+            feedURL: ParsedFeed(
+                title: "Example Podcast",
+                artworkURL: nil,
+                episodes: [
+                    Episode(
+                        id: "episode-1",
+                        title: "Sitting",
+                        audioURL: URL(string: "https://feeds.example.com/ep.mp3")!,
+                        transcripts: [transcript]
+                    )
+                ]
+            )
+        ])
+        let fetcher = HoldingTranscriptFetcher(payload: Data("Old script.".utf8))
+        let loader = TranscriptLoader(fetcher: fetcher)
+        let store = AppStore(
+            persistence: PersistenceStore(directory: directory),
+            credentials: MemoryCredentialStore(),
+            client: client,
+            health: MemoryHealthStore(),
+            artworkCache: ArtworkCache(directory: directory.appendingPathComponent("art", isDirectory: true)),
+            player: PlaybackController(),
+            transcriptLoader: loader
+        )
+        store.load()
+        _ = await store.addFeed(urlString: feedURL.absoluteString, username: "listener", password: "old-secret")
+        let firstFeed = try XCTUnwrap(store.feeds.first)
+        store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: firstFeed.id,
+                episodeID: "episode-1",
+                title: "Sitting",
+                isPlaying: true,
+                position: 0,
+                duration: 10,
+                artworkURL: nil
+            )
+        )
+
+        let loadTask = Task { await store.loadTranscriptForCurrentEpisode() }
+        await fetcher.waitUntilStarted()
+        store.removeFeed(firstFeed)
+        fetcher.release()
+        await loadTask.value
+
+        fetcher.payload = Data("New script.".utf8)
+        _ = await store.addFeed(urlString: feedURL.absoluteString, username: "listener", password: "new-secret")
+        let secondFeed = try XCTUnwrap(store.feeds.first)
+        XCTAssertNotEqual(secondFeed.id, firstFeed.id)
+        store.setPlaybackSnapshotForTesting(
+            PlaybackSnapshot(
+                feedID: secondFeed.id,
+                episodeID: "episode-1",
+                title: "Sitting",
+                isPlaying: true,
+                position: 0,
+                duration: 10,
+                artworkURL: nil
+            )
+        )
+        await store.loadTranscriptForCurrentEpisode()
+        XCTAssertEqual(store.transcriptState, .plain("New script."))
+        XCTAssertEqual(fetcher.requestCount, 2)
+    }
 }
 
 /// Returns a different parsed feed for each subscribed URL.
@@ -433,6 +611,103 @@ private final class FeedClientByURL: FeedFetching {
 
     func fetchData(url: URL, feedURL: URL, credentials: FeedCredentials?) async throws -> Data {
         Data()
+    }
+}
+
+/// Holds the first download until the test releases it, so removal can
+/// happen while the load is still in flight.
+private final class HoldingTranscriptFetcher: TranscriptFetching, @unchecked Sendable {
+    var payload: Data
+    private(set) var requestCount = 0
+    private var started = false
+    private var released = false
+    private let lock = NSLock()
+
+    init(payload: Data) {
+        self.payload = payload
+    }
+
+    func fetchTranscriptData(
+        url: URL,
+        feedURL: URL,
+        credentials: FeedCredentials?
+    ) async throws -> Data {
+        lock.lock()
+        requestCount += 1
+        let shouldHold = requestCount == 1
+        if shouldHold { started = true }
+        lock.unlock()
+        if shouldHold {
+            while true {
+                lock.lock()
+                let done = released
+                lock.unlock()
+                if done { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        try Task.checkCancellation()
+        return payload
+    }
+
+    func waitUntilStarted() async {
+        while true {
+            lock.lock()
+            let ready = started
+            lock.unlock()
+            if ready { return }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    func release() {
+        lock.lock()
+        released = true
+        lock.unlock()
+    }
+}
+
+/// Serves a transcript larger than the 1 MiB cap and records cancellation.
+private final class OversizedTranscriptProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var stopped = false
+
+    static var wasStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    static func reset() {
+        lock.lock()
+        stopped = false
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": "text/plain",
+                "Content-Length": "\(TranscriptParser.maximumByteCount + 64)"
+            ]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        // Keep sending until the client cancels. A completed oversized body
+        // would hide a missing cancel.
+        client?.urlProtocol(self, didLoad: Data(repeating: 0x61, count: 1024))
+    }
+
+    override func stopLoading() {
+        Self.lock.lock()
+        Self.stopped = true
+        Self.lock.unlock()
     }
 }
 

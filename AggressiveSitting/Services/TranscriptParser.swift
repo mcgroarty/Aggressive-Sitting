@@ -74,12 +74,21 @@ enum TranscriptParser {
         var index = 0
         if index < lines.count, lines[index].trimmingCharacters(in: .whitespaces).hasPrefix("WEBVTT") {
             index += 1
+            // Header lines such as `Kind: captions` or `Language: en` belong
+            // to the file header and end at the next blank line. A timing
+            // line immediately after `WEBVTT` is kept, so a file that omitted
+            // the blank separator still loads.
+            if index < lines.count, !isBlank(lines[index]), !lines[index].contains("-->") {
+                while index < lines.count && !isBlank(lines[index]) && !lines[index].contains("-->") {
+                    index += 1
+                }
+            }
         }
 
         var cues: [TranscriptCue] = []
         while index < lines.count {
             // Skip blank lines between blocks.
-            if lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+            if isBlank(lines[index]) {
                 index += 1
                 continue
             }
@@ -89,17 +98,24 @@ enum TranscriptParser {
             if header == "NOTE" || header.hasPrefix("NOTE ") || header.hasPrefix("NOTE\t")
                 || header == "STYLE" || header == "REGION" {
                 index += 1
-                while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+                while index < lines.count && !isBlank(lines[index]) {
                     index += 1
                 }
                 continue
             }
 
             // A cue may start with an identifier line, then the timestamp.
+            // An identifier followed by a blank line is its own block. Do
+            // not treat the next cue's timing line as part of this block.
             var timingLine = lines[index]
             if !timingLine.contains("-->") {
                 index += 1
-                guard index < lines.count else { break }
+                if index >= lines.count || isBlank(lines[index]) || !lines[index].contains("-->") {
+                    while index < lines.count && !isBlank(lines[index]) {
+                        index += 1
+                    }
+                    continue
+                }
                 timingLine = lines[index]
             }
             index += 1
@@ -309,21 +325,34 @@ enum TranscriptParser {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Unescapes the entities podcast-box writes into cue text.
+    /// Unescapes WebVTT entities in one left-to-right pass.
+    ///
+    /// A single pass matters: `&amp;lt;` must become `&lt;`, not `<`.
+    /// Replacing `&amp;` and then `&lt;` would decode the result of the
+    /// first replacement a second time.
     static func unescapeEntities(_ raw: String) -> String {
-        var text = raw
-        // Replace `&amp;` last so `&amp;lt;` does not become `<`.
-        let replacements = [
+        let entities: [(String, String)] = [
+            ("&nbsp;", "\u{00A0}"),
+            ("&lrm;", "\u{200E}"),
+            ("&rlm;", "\u{200F}"),
             ("&lt;", "<"),
             ("&gt;", ">"),
             ("&quot;", "\""),
             ("&apos;", "'"),
             ("&amp;", "&")
         ]
-        for (entity, value) in replacements {
-            text = text.replacingOccurrences(of: entity, with: value)
+        var result = ""
+        var index = raw.startIndex
+        while index < raw.endIndex {
+            if raw[index] == "&", let match = entities.first(where: { raw[index...].hasPrefix($0.0) }) {
+                result.append(match.1)
+                index = raw.index(index, offsetBy: match.0.count)
+                continue
+            }
+            result.append(raw[index])
+            index = raw.index(after: index)
         }
-        return text
+        return result
     }
 
     /// Removes simple tags such as `<v Speaker>`, `<i>`, and `</i>`.

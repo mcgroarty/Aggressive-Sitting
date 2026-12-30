@@ -242,6 +242,9 @@ final class AppStore: ObservableObject {
         if playback.feedID == feed.id {
             player.stopAndReset()
         }
+        // Drop this subscription's cached transcripts now. A download that
+        // finishes later must not put the old script back in the cache.
+        transcriptLoader.invalidate(feedID: feed.id)
         snapshot.feeds.removeAll { $0.id == feed.id }
         snapshot.progressByFeed.removeValue(forKey: feed.id.uuidString)
         do {
@@ -405,6 +408,7 @@ final class AppStore: ObservableObject {
         let creds = try? credentials.credentials(for: feed.id)
         let parsed = await transcriptLoader.load(
             transcripts: episode.transcripts,
+            feedID: feed.id,
             feedURL: feed.url,
             credentials: creds
         )

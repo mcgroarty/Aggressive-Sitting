@@ -133,7 +133,8 @@ Assets on any other host load without those credentials.
 ### Removing a feed
 
 Removing a feed deletes all local data associated with that feed, including its
-stored credentials.
+stored credentials and any transcript text cached in memory for that
+subscription. A download that finishes after the removal is discarded.
 
 Removal does **not** delete mindful minutes already credited to Apple Health.
 
@@ -389,9 +390,13 @@ These items were open before implementation and are now decided:
   `text/html`, Podcast Index JSON, and other unsupported types. Try every
   candidate in that order, including later links of the same format, and
   fall back to plain text only after timed files fail. Fetch on demand,
-  keep a small in-memory cache keyed by feed and transcript URL, and
-  reject files larger than 1 MiB. Highlighting follows sentence-level cue
-  times. When cues overlap, highlight the most recently started active cue. Credentialed same-host episode audio uses a
+  keep a small in-memory cache keyed by the feed’s local ID and the
+  transcript URL, and reject files larger than 1 MiB. A rejected download
+  is cancelled rather than left running. WebVTT header lines and
+  identifier-only blocks do not hide the following cue. Cue text decodes
+  `&nbsp;`, `&lrm;`, and `&rlm;` as well as the usual XML entities.
+  Highlighting follows sentence-level cue times. When cues overlap,
+  highlight the most recently started active cue. Credentialed same-host episode audio uses a
   custom-scheme resource loader backed by URLSession; redirects are checked
   individually and authorization is recalculated for each destination.
   Other episode audio retains the normal AVFoundation path.
