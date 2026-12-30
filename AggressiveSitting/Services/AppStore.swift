@@ -14,6 +14,15 @@ struct AppMessage: Identifiable, Equatable {
     var text: String
 }
 
+/// What the player should show for the current episode's transcript.
+enum TranscriptViewState: Equatable {
+    case unavailable
+    case loading
+    case timed([TranscriptCue])
+    case plain(String)
+    case failed
+}
+
 /// Main app state. `@MainActor` means every method runs on the UI thread,
 /// similar to requiring that a C++ GUI object is only touched from the
 /// message loop thread.
@@ -26,6 +35,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var playback: PlaybackSnapshot = .idle
     @Published var message: AppMessage?
     @Published var isAddingFeed = false
+    /// Transcript for the episode currently in the player. The player view
+    /// reads this instead of downloading files itself.
+    @Published private(set) var transcriptState: TranscriptViewState = .unavailable
 
     private let persistence: PersistenceStore
     private let credentials: CredentialStoring
@@ -33,6 +45,10 @@ final class AppStore: ObservableObject {
     private let health: HealthStoring
     let artworkCache: ArtworkCache
     let player: PlaybackController
+    private let transcriptLoader: TranscriptLoader
+    /// Episode ID whose transcript load is in flight or already shown.
+    /// A late download for a previous episode must not replace this one.
+    private var transcriptEpisodeID: String?
 
     private var snapshot = AppSnapshot()
     private var healthAuthorizationRequested = false
@@ -57,6 +73,7 @@ final class AppStore: ObservableObject {
         health: HealthStoring,
         artworkCache: ArtworkCache,
         player: PlaybackController,
+        transcriptLoader: TranscriptLoader = TranscriptLoader(fetcher: TranscriptClient()),
         persistenceAvailable: Bool = true,
         startupMessage: String? = nil
     ) {
@@ -66,6 +83,7 @@ final class AppStore: ObservableObject {
         self.health = health
         self.artworkCache = artworkCache
         self.player = player
+        self.transcriptLoader = transcriptLoader
         self.persistenceAvailable = persistenceAvailable
         if let startupMessage {
             self.message = AppMessage(text: startupMessage)
@@ -343,6 +361,53 @@ final class AppStore: ObservableObject {
         guard let feed = feed(id: feedID) else { return nil }
         guard let episode = feed.episodes.first(where: { $0.id == episodeID }) else { return nil }
         return (feed, episode)
+    }
+
+    /// True when the current episode lists a transcript format the player
+    /// can show. The button stays hidden for episodes with no such link.
+    var currentEpisodeHasTranscript: Bool {
+        guard let episode = currentEpisode()?.1 else { return false }
+        return TranscriptSelector.hasSupportedTranscript(episode.transcripts)
+    }
+
+    /// Fetches the current episode's transcript on demand.
+    ///
+    /// The download uses the same host and HTTPS rules as artwork. A timed
+    /// file is preferred; plain text is the fallback. The result is kept in
+    /// memory only.
+    func loadTranscriptForCurrentEpisode() async {
+        guard let (feed, episode) = currentEpisode(),
+              TranscriptSelector.hasSupportedTranscript(episode.transcripts)
+        else {
+            transcriptEpisodeID = nil
+            transcriptState = .unavailable
+            return
+        }
+        if transcriptEpisodeID == episode.id {
+            switch transcriptState {
+            case .timed, .plain, .loading:
+                return
+            case .unavailable, .failed:
+                break
+            }
+        }
+        transcriptEpisodeID = episode.id
+        transcriptState = .loading
+        let creds = try? credentials.credentials(for: feed.id)
+        let parsed = await transcriptLoader.load(
+            transcripts: episode.transcripts,
+            feedURL: feed.url,
+            credentials: creds
+        )
+        guard transcriptEpisodeID == episode.id else { return }
+        switch parsed {
+        case .timed(let cues):
+            transcriptState = .timed(cues)
+        case .plain(let text):
+            transcriptState = .plain(text)
+        case nil:
+            transcriptState = .failed
+        }
     }
 
     /// Loads artwork through the credential-aware client and cache.

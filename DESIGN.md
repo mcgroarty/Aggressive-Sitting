@@ -78,6 +78,17 @@ fallback artwork.
 A Now Playing bar on the feed and episode lists reopens the player while an
 episode is loaded.
 
+When the current episode lists a supported transcript, the player shows a
+Transcript button. A timed transcript highlights the sentence that matches
+the player’s position. Highlighting is sentence-level, because the feed’s
+timings are one cue per sentence. Word-level highlighting is out of scope.
+The transcript scrolls to keep the current sentence visible until the user
+scrolls manually. A Follow button resumes that automatic scrolling. Tapping
+a sentence seeks to its start through the same seek path as scrubbing, so
+the 50% credit rule still applies. A plain-text transcript is scrollable
+and selectable, with no highlight. If the episode has no supported
+transcript, the player shows no transcript control.
+
 ## Feeds
 
 The user can add and remove feeds in the app.
@@ -90,9 +101,9 @@ HTTP URLs are rejected. URLs that embed a username or password are rejected so
 credentials cannot be saved in Application Support. Duplicate URLs are
 rejected. The app fetches the RSS document before saving the feed.
 
-Feed documents, artwork, and episode audio must use HTTPS. HTTP, FTP, file,
-and other schemes are rejected. The app does not add App Transport Security
-exceptions for media.
+Feed documents, artwork, episode audio, and transcripts must use HTTPS. HTTP,
+FTP, file, and other schemes are rejected. The app does not add App Transport
+Security exceptions for media.
 
 The app’s `Info.plist` sets `ITSAppUsesNonExemptEncryption` to false. The
 only encryption is the operating system’s HTTPS and Keychain support, which
@@ -112,8 +123,8 @@ If credentials are present:
   and device transfer).
 - Send them only over HTTPS.
 - Send them only to the exact host of the feed URL.
-- Use them for every asset fetched from that same host, including artwork and
-  episode audio, not only the RSS document.
+- Use them for every asset fetched from that same host, including artwork,
+  episode audio, and transcripts, not only the RSS document.
 
 Assets on any other host load without those credentials.
 
@@ -369,7 +380,14 @@ These items were open before implementation and are now decided:
   HTTPS audio enclosure. Fill in duration from the stream when the feed
   omitted it. Overflowing or out-of-range durations are treated as unknown.
 - Transport policy: HTTPS only for feeds and assets. No App Transport
-  Security exceptions. Credentialed same-host episode audio uses a
+  Security exceptions.
+- Transcripts: collect every `podcast:transcript` link and persist the
+  links with the episode. Choose format by MIME type, not by `rel`:
+  `text/vtt`, then `application/x-subrip`, then `text/plain`. Ignore
+  `text/html`, Podcast Index JSON, and other unsupported types. If a timed
+  file fails to download or parse, fall back to plain text. Fetch on
+  demand, keep only an in-memory cache, and reject files larger than 1 MiB.
+  Highlighting follows sentence-level cue times. Credentialed same-host episode audio uses a
   custom-scheme resource loader backed by URLSession; redirects are checked
   individually and authorization is recalculated for each destination.
   Other episode audio retains the normal AVFoundation path.
