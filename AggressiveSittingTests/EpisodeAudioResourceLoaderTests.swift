@@ -276,10 +276,15 @@ final class EpisodeAudioResourceLoaderTests: XCTestCase {
             return XCTFail("The response should be accepted.")
         }
         XCTAssertNil(info.contentLength)
-        let resolved = EpisodeAudioResourceLoaderPolicy.resolvedContentLength(
-            responseLength: info.contentLength,
-            known: 1000
-        )
+        guard case let .success(resolvedInfo) = EpisodeAudioResourceLoaderPolicy.evaluate(
+            response: later,
+            requestedOffset: 20,
+            requiresContentInformation: true,
+            knownContentLength: 1000
+        ) else {
+            return XCTFail("A known length must satisfy a later metadata request.")
+        }
+        let resolved = resolvedInfo.contentLength
         XCTAssertEqual(resolved, 1000)
         XCTAssertFalse(
             EpisodeAudioResourceLoaderPolicy.isCompleteAtEndOfStream(

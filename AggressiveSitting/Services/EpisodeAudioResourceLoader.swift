@@ -123,7 +123,8 @@ enum EpisodeAudioResourceLoaderPolicy {
         response: HTTPURLResponse,
         requestedOffset: Int64,
         requiresContentInformation: Bool = false,
-        fallbackURL: URL? = nil
+        fallbackURL: URL? = nil,
+        knownContentLength: Int64? = nil
     ) -> ResponseEvaluation {
         // Only 200 (full body, prefix skipped below) and 206 (the requested
         // slice) have offset handling. Other 2xx codes, such as 203, are
@@ -140,13 +141,14 @@ enum EpisodeAudioResourceLoaderPolicy {
             }
         }
 
-        let contentLength: Int64?
+        let responseLength: Int64?
         if response.statusCode == 206 {
             // For 206, Content-Length describes only this response's slice.
-            contentLength = contentRange?.total
+            responseLength = contentRange?.total
         } else {
-            contentLength = response.expectedContentLength >= 0 ? response.expectedContentLength : nil
+            responseLength = response.expectedContentLength >= 0 ? response.expectedContentLength : nil
         }
+        let contentLength = resolvedContentLength(responseLength: responseLength, known: knownContentLength)
         // AVFoundation's contentLength is not optional: do not finish a
         // metadata request with its default zero when the total is unknown.
         guard !requiresContentInformation || contentLength != nil else {
@@ -457,7 +459,8 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
                 response: response,
                 requestedOffset: context.requestedOffset,
                 requiresContentInformation: context.loadingRequest.contentInformationRequest != nil,
-                fallbackURL: context.loadingRequest.request.url
+                fallbackURL: context.loadingRequest.request.url,
+                knownContentLength: knownContentLength
             )
             guard case let .success(responseInfo) = evaluation else {
                 fail(context, with: loaderError(code: -1011, description: "The audio server returned an error."))
@@ -465,10 +468,7 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
                 return
             }
             context.bytesToSkip = responseInfo.bytesToSkip
-            context.contentLength = EpisodeAudioResourceLoaderPolicy.resolvedContentLength(
-                responseLength: responseInfo.contentLength,
-                known: knownContentLength
-            )
+            context.contentLength = responseInfo.contentLength
             if let length = responseInfo.contentLength { knownContentLength = length }
             if let contentInformation = context.loadingRequest.contentInformationRequest {
                 if let contentType = responseInfo.contentType {
