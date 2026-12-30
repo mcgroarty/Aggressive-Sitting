@@ -61,7 +61,10 @@ as its development provisioning profile. [UPDATING.md](UPDATING.md) describes
 the other personal install path: archive the app, upload it as TestFlight
 Internal Only, and install that build from the TestFlight app. Creating the
 App Store Connect record and uploading an internal build does not publish
-the app.
+the app. The app `Info.plist` sets `ITSAppUsesNonExemptEncryption` to false
+because the only encryption is HTTPS and the Keychain, both provided by iOS.
+That declaration lets App Store Connect skip the export-compliance questions
+on upload.
 
 The committed bundle identifier is `me.mcgroarty.aggressive-sitting`. The unit
 test bundle identifier is `me.mcgroarty.aggressive-sitting.tests`. Keep the app

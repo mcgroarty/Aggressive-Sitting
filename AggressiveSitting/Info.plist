@@ -22,6 +22,25 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!--
+	  ITSAppUsesNonExemptEncryption is read by App Store Connect, not by
+	  the running app. It is a Boolean in the built Info.plist, similar to
+	  a compile-time flag rather than a Swift setting.
+
+	  NO means the app uses no encryption, or only encryption that is
+	  exempt from export-compliance documentation. This app uses only
+	  encryption built into iOS: HTTPS through URLSession, and the
+	  Keychain for optional feed passwords. Apple treats that
+	  operating-system encryption as typically exempt, so NO is correct
+	  and App Store Connect can skip the questionnaire on each upload.
+
+	  Change this key to YES, and revisit the export-compliance notes in
+	  UPDATING.md, if the app ever adds proprietary encryption, encryption
+	  that the operating system does not provide, or a third-party crypto
+	  library.
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Aggressive Sitting reads mindful minutes so it can remove the credit for an episode you mark unplayed.</string>
 	<key>NSHealthUpdateUsageDescription</key>

@@ -94,6 +94,12 @@ Feed documents, artwork, and episode audio must use HTTPS. HTTP, FTP, file,
 and other schemes are rejected. The app does not add App Transport Security
 exceptions for media.
 
+The app’s `Info.plist` sets `ITSAppUsesNonExemptEncryption` to false. The
+only encryption is the operating system’s HTTPS and Keychain support, which
+Apple treats as exempt from export documentation. If proprietary encryption,
+non-OS encryption, or a third-party crypto library is added later, that key
+must become true and the export-compliance notes must be revisited.
+
 ### Optional credentials
 
 A feed may optionally have a username and password.

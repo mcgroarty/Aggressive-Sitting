@@ -24,6 +24,16 @@ final class ReviewFixTests: XCTestCase {
         XCTAssertNotNil(UIColor(named: "LaunchBackground"))
     }
 
+    func testInfoPlistDeclaresExemptEncryption() throws {
+        // TEST_HOST loads the app bundle, so this reads the built
+        // Info.plist rather than the source file. The key is a Boolean:
+        // false means the app uses only exempt, OS-provided encryption.
+        let value = try XCTUnwrap(
+            Bundle.main.infoDictionary?["ITSAppUsesNonExemptEncryption"] as? Bool
+        )
+        XCTAssertFalse(value)
+    }
+
     func testLoadFailureQuarantinesUnreadableState() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("AggressiveSittingReview-\(UUID().uuidString)", isDirectory: true)

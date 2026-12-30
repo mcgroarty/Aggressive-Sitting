@@ -29,6 +29,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.mcgroarty.aggressive-sitting
         PRODUCT_NAME: AggressiveSitting
+        # The app target does not generate Info.plist. Keys such as
+        # ITSAppUsesNonExemptEncryption belong in that file, not in an
+        # INFOPLIST_KEY build setting. Regenerating the project must keep
+        # INFOPLIST_FILE pointed at the same checked-in plist.
         INFOPLIST_FILE: AggressiveSitting/Info.plist
         CODE_SIGN_ENTITLEMENTS: AggressiveSitting/AggressiveSitting.entitlements
         CODE_SIGN_STYLE: Automatic

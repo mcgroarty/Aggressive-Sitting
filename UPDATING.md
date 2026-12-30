@@ -150,7 +150,7 @@ Internal testing does not wait for TestFlight App Review. That review is for
 external testing. See
 [App build statuses](https://developer.apple.com/help/app-store-connect/reference/app-uploads/app-build-statuses/).
 
-### 5. Answer the export compliance questions
+### 5. Export compliance
 
 This app uses encryption only through Apple’s operating system: HTTPS with
 `URLSession` for feeds, artwork, and episode audio, and the iOS Keychain for
@@ -161,16 +161,19 @@ Connect. See
 [Complying with Encryption Export Regulations](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)
 and [Export compliance documentation for encryption](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/).
 
-`Info.plist` does not currently set `ITSAppUsesNonExemptEncryption`, so App
-Store Connect asks the export compliance questions after each upload. Until
-those questions are answered, the build status is **Missing Compliance**.
-See [Provide export compliance information for beta builds](https://developer.apple.com/help/app-store-connect/test-a-beta-version/provide-export-compliance-information-for-beta-builds/).
+The app’s `Info.plist` sets `ITSAppUsesNonExemptEncryption` to `NO`. `NO`
+means the app uses no encryption, or only exempt encryption. With that key
+present, App Store Connect does not ask the export compliance questions on
+each upload. See
+[ITSAppUsesNonExemptEncryption](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption).
 
-Do not answer as if the app used no encryption. HTTPS and the Keychain are
-encryption. In App Store Connect:
+If a build still says **Missing Compliance**, answer the questions in App
+Store Connect. HTTPS and the Keychain are encryption, so do not answer as if
+the app used none. See
+[Provide export compliance information for beta builds](https://developer.apple.com/help/app-store-connect/test-a-beta-version/provide-export-compliance-information-for-beta-builds/).
 
 1. Open the app, then the **TestFlight** tab.
-2. If the build says **Missing Compliance**, click **Manage**.
+2. Click **Manage** next to the build.
 3. Click **Provide Export Compliance Information**.
 4. Answer that the app uses encryption.
 5. Answer that the use is exempt because it is limited to encryption in
@@ -184,11 +187,10 @@ The declaration is the account holder’s responsibility. Apple’s overview is
 Apple also notes that exempt encryption can still involve a year-end
 self-classification report to the U.S. government.
 
-Optionally, a later change can add `ITSAppUsesNonExemptEncryption` = `NO` to
-`Info.plist`. `NO` means the app uses no encryption, or only exempt
-encryption. That key skips the questionnaire on later uploads. It is not in
-the project yet. See
-[ITSAppUsesNonExemptEncryption](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption).
+If the app later adds proprietary encryption, encryption that the operating
+system does not provide, or a third-party crypto library, change
+`ITSAppUsesNonExemptEncryption` to `YES` and revisit this section before the
+next upload.
 
 ### 6. Create an internal testing group and assign the build
 
@@ -237,8 +239,10 @@ Repeat only these steps:
    number over at `1`. Keep `project.yml` in sync with the Xcode project.
 3. Archive with the destination **Any iOS Device**, then **Product › Archive**.
 4. In the Organizer, distribute the newest archive with **TestFlight Internal Only**.
-5. After processing finishes, answer the export compliance questions if App
-   Store Connect asks, or if the build says **Missing Compliance**.
+5. After processing finishes, answer the export compliance questions only if
+   App Store Connect asks, or if the build says **Missing Compliance**.
+   The built app declares exempt encryption, so those questions should not
+   appear.
 6. Confirm the build is assigned to the internal group, or that automatic
    distribution is on and the build appears in that group.
 7. On the iPhone, open TestFlight and update Aggressive Sitting.
