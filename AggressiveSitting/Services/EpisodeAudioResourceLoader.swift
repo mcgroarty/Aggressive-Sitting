@@ -122,9 +122,13 @@ enum EpisodeAudioResourceLoaderPolicy {
     static func evaluate(
         response: HTTPURLResponse,
         requestedOffset: Int64,
-        requiresContentInformation: Bool = false
+        requiresContentInformation: Bool = false,
+        fallbackURL: URL? = nil
     ) -> ResponseEvaluation {
-        guard (200...299).contains(response.statusCode) else {
+        // Only 200 (full body, prefix skipped below) and 206 (the requested
+        // slice) have offset handling. Other 2xx codes, such as 203, are
+        // rejected rather than delivering misplaced bytes.
+        guard response.statusCode == 200 || response.statusCode == 206 else {
             return .failure
         }
 
@@ -158,7 +162,10 @@ enum EpisodeAudioResourceLoaderPolicy {
             ResponseInformation(
                 bytesToSkip: response.statusCode == 200 ? max(requestedOffset, 0) : 0,
                 contentLength: contentLength,
-                contentType: contentType(mimeType: response.mimeType, url: response.url),
+                // A redirect can land on an extensionless CDN URL with a generic
+                // MIME type; the original request URL still names the format.
+                contentType: contentType(mimeType: response.mimeType, url: response.url)
+                    ?? contentType(mimeType: nil, url: fallbackURL),
                 supportsByteRanges: response.statusCode == 206 || acceptsRanges
                     || (response.statusCode == 200 && contentLength != nil)
             )
@@ -196,6 +203,12 @@ enum EpisodeAudioResourceLoaderPolicy {
         }
         return currentOffset - requestedOffset >= requestedLength
             || (contentLength.map { currentOffset >= $0 } ?? false)
+    }
+
+    /// Prefers this response's total but falls back to a total learned from an
+    /// earlier request (such as the metadata probe) when a later 206 says `/*`.
+    static func resolvedContentLength(responseLength: Int64?, known: Int64?) -> Int64? {
+        responseLength ?? known
     }
 
     /// Re-evaluates authorization for every redirect destination. The
@@ -302,6 +315,9 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
     }()
     private var loadingContexts = EpisodeAudioRequestRegistry<LoadingContext>()
     private var isInvalidated = false
+    /// Whole-resource length learned by any request; AVFoundation's metadata
+    /// probe and later data requests are separate loading contexts.
+    private var knownContentLength: Int64?
 
     init(feedURL: URL, credentials: FeedCredentials?) {
         self.feedURL = feedURL
@@ -366,6 +382,9 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("AggressiveSitting/1.0", forHTTPHeaderField: "User-Agent")
+        // URLSession may transparently decompress. Range offsets and lengths
+        // must describe the bytes handed to AVFoundation, so ask for none.
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         request.setValue(range.header, forHTTPHeaderField: "Range")
         guard CredentialPolicy.applyAuthorization(
             to: &request,
@@ -437,7 +456,8 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
             let evaluation = EpisodeAudioResourceLoaderPolicy.evaluate(
                 response: response,
                 requestedOffset: context.requestedOffset,
-                requiresContentInformation: context.loadingRequest.contentInformationRequest != nil
+                requiresContentInformation: context.loadingRequest.contentInformationRequest != nil,
+                fallbackURL: context.loadingRequest.request.url
             )
             guard case let .success(responseInfo) = evaluation else {
                 fail(context, with: loaderError(code: -1011, description: "The audio server returned an error."))
@@ -445,7 +465,11 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
                 return
             }
             context.bytesToSkip = responseInfo.bytesToSkip
-            context.contentLength = responseInfo.contentLength
+            context.contentLength = EpisodeAudioResourceLoaderPolicy.resolvedContentLength(
+                responseLength: responseInfo.contentLength,
+                known: knownContentLength
+            )
+            if let length = responseInfo.contentLength { knownContentLength = length }
             if let contentInformation = context.loadingRequest.contentInformationRequest {
                 if let contentType = responseInfo.contentType {
                     contentInformation.contentType = contentType

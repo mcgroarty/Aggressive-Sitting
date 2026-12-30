@@ -238,6 +238,61 @@ final class EpisodeAudioResourceLoaderTests: XCTestCase {
         }
     }
 
+    func testOnlyFullAndPartialResponsesAreAccepted() throws {
+        for status in [201, 203, 204] {
+            XCTAssertEqual(
+                EpisodeAudioResourceLoaderPolicy.evaluate(
+                    response: try makeResponse(status: status, headers: ["Content-Length": "100"]),
+                    requestedOffset: 40
+                ),
+                .failure
+            )
+        }
+    }
+
+    func testContentTypeFallsBackToOriginalRequestURLAfterRedirect() throws {
+        let response = try makeResponse(
+            status: 206,
+            url: URL(string: "https://cdn.example.net/blob/abc123")!,
+            headers: ["Content-Range": "bytes 0-9/100", "Content-Type": "application/octet-stream"]
+        )
+        guard case let .success(info) = EpisodeAudioResourceLoaderPolicy.evaluate(
+            response: response,
+            requestedOffset: 0,
+            fallbackURL: URL(string: "aggressivesitting-audio://media.example.net/episode.mp3")
+        ) else {
+            return XCTFail("The response should be accepted.")
+        }
+        XCTAssertEqual(info.contentType, UTType(filenameExtension: "mp3")?.identifier)
+    }
+
+    func testProbedLengthSurvivesLaterUnknownTotalResponse() throws {
+        // Request 1 (metadata probe) learns 1000; request 2 reports `/*`.
+        let later = try makeResponse(status: 206, headers: ["Content-Range": "bytes 20-29/*"])
+        guard case let .success(info) = EpisodeAudioResourceLoaderPolicy.evaluate(
+            response: later,
+            requestedOffset: 20
+        ) else {
+            return XCTFail("The response should be accepted.")
+        }
+        XCTAssertNil(info.contentLength)
+        let resolved = EpisodeAudioResourceLoaderPolicy.resolvedContentLength(
+            responseLength: info.contentLength,
+            known: 1000
+        )
+        XCTAssertEqual(resolved, 1000)
+        XCTAssertFalse(
+            EpisodeAudioResourceLoaderPolicy.isCompleteAtEndOfStream(
+                requestedOffset: 20,
+                requestedLength: 10,
+                currentOffset: 30,
+                requestsAllDataToEnd: true,
+                contentLength: resolved
+            ),
+            "EOF at 30 must not count as the end when the probe reported 1000 bytes."
+        )
+    }
+
     func testUnauthorizedAndForbiddenResponsesFail() throws {
         for status in [401, 403] {
             let response = try makeResponse(status: status)

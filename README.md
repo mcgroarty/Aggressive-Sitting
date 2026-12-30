@@ -166,6 +166,9 @@ Generic or unknown MIME types fall back to a recognized audiovisual file
 extension. Metadata requests without a total length and open-ended streams
 ending before the known resource end fail rather than reporting misleading
 completion.
+Only 200 and 206 responses are accepted, identity encoding is requested so
+offsets match the delivered bytes, and a length learned by one request is
+reused by later ones.
 Public audio, empty credentials, and audio initially hosted elsewhere use
 the normal `AVURLAsset` path without feed credentials.
 

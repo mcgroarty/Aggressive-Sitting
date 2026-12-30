@@ -135,6 +135,10 @@ minutes again. That outcome is accepted.
   file extension when the MIME type is generic or unrecognized. Fail metadata
   requests with unknown resource length and open-ended streams that finish
   before the known resource end; do not report them as successful completion.
+  Accept only 200 and 206 responses, request identity encoding so byte
+  offsets match delivered audio, remember a resource length learned by an
+  earlier request, and fall back to the original URL's extension for the
+  content type after a redirect.
 - Keep playback and seeking inside the current episode.
 - Stop at the end of the episode. Do not auto-advance.
 - Support background playback.
