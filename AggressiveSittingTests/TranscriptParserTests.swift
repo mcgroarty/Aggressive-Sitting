@@ -402,6 +402,39 @@ final class TranscriptParserTests: XCTestCase {
         XCTAssertEqual(fetcher.requestCount, 2)
     }
 
+    func testRemovingAFeedStopsFallbackToTheNextTranscript() async {
+        let first = EpisodeTranscript(
+            url: URL(string: "https://feeds.example.com/first.vtt")!,
+            type: "text/vtt",
+            language: "en",
+            rel: nil
+        )
+        let second = EpisodeTranscript(
+            url: URL(string: "https://feeds.example.com/second.txt")!,
+            type: "text/plain",
+            language: "en",
+            rel: nil
+        )
+        let feedID = UUID()
+        let fetcher = HoldingTranscriptFetcher(payload: Data("Old script.".utf8))
+        let loader = TranscriptLoader(fetcher: fetcher)
+        let loadTask = Task {
+            await loader.load(
+                transcripts: [first, second],
+                feedID: feedID,
+                feedURL: URL(string: "https://feeds.example.com/show.xml")!,
+                credentials: FeedCredentials(username: "listener", password: "secret")
+            )
+        }
+        await fetcher.waitUntilStarted()
+        loader.invalidate(feedID: feedID)
+        fetcher.release()
+        let late = await loadTask.value
+        XCTAssertNil(late)
+        // The plain-text fallback must not start after the feed is gone.
+        XCTAssertEqual(fetcher.requestCount, 1)
+    }
+
     func testOversizedTranscriptDownloadIsCancelled() async throws {
         OversizedTranscriptProtocol.reset()
         let configuration = URLSessionConfiguration.ephemeral
@@ -424,6 +457,29 @@ final class TranscriptParserTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertTrue(OversizedTranscriptProtocol.wasStopped)
+    }
+
+    func testStreamingTranscriptWithoutContentLengthIsCancelledAtTheSizeCap() async throws {
+        StreamingOversizedTranscriptProtocol.reset()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StreamingOversizedTranscriptProtocol.self]
+        let client = TranscriptClient(configuration: configuration)
+        do {
+            _ = try await client.fetchTranscriptData(
+                url: URL(string: "https://feeds.example.com/stream.txt")!,
+                feedURL: URL(string: "https://feeds.example.com/show.xml")!,
+                credentials: nil
+            )
+            XCTFail("Expected the streaming size cap to reject the download")
+        } catch let error as TranscriptLoadError {
+            XCTAssertEqual(error, .tooLarge)
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while !StreamingOversizedTranscriptProtocol.wasStopped && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertTrue(StreamingOversizedTranscriptProtocol.wasStopped)
+        XCTAssertGreaterThan(StreamingOversizedTranscriptProtocol.deliveredByteCount, TranscriptParser.maximumByteCount)
     }
 }
 
@@ -664,6 +720,63 @@ private final class HoldingTranscriptFetcher: TranscriptFetching, @unchecked Sen
         lock.lock()
         released = true
         lock.unlock()
+    }
+}
+
+/// Serves more than 1 MiB with no Content-Length, so the streaming cap
+/// has to stop the transfer.
+private final class StreamingOversizedTranscriptProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var stopped = false
+    private static var delivered = 0
+    private var cancelled = false
+
+    static var wasStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return stopped
+    }
+
+    static var deliveredByteCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return delivered
+    }
+
+    static func reset() {
+        lock.lock()
+        stopped = false
+        delivered = 0
+        lock.unlock()
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let response = HTTPURLResponse(
+            url: request.url!,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "text/plain"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        let chunk = Data(repeating: 0x61, count: 64 * 1024)
+        // Deliver past the cap, then keep the connection open until cancel.
+        while !cancelled && Self.deliveredByteCount <= TranscriptParser.maximumByteCount {
+            client?.urlProtocol(self, didLoad: chunk)
+            Self.lock.lock()
+            Self.delivered += chunk.count
+            Self.lock.unlock()
+        }
+    }
+
+    override func stopLoading() {
+        cancelled = true
+        Self.lock.lock()
+        Self.stopped = true
+        Self.lock.unlock()
     }
 }
 

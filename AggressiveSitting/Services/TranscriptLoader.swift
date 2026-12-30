@@ -102,12 +102,19 @@ actor TranscriptLoader {
         // `ranked` already places VTT, then SRT, then plain text. Trying
         // every entry means a failed first plain-text link does not hide a
         // later one, and a failed first VTT does not hide a second VTT.
+        //
+        // Capture the feed generation once. If the feed is removed during
+        // the first download, a later candidate must not start a new fetch
+        // with the removed feed's credentials.
+        let generation = gate.generation(for: feedID)
         for candidate in TranscriptSelector.ranked(transcripts) {
+            guard gate.generation(for: feedID) == generation else { return nil }
             if let parsed = await loadOne(
                 candidate,
                 feedID: feedID,
                 feedURL: feedURL,
-                credentials: credentials
+                credentials: credentials,
+                generation: generation
             ) {
                 return parsed
             }
@@ -119,10 +126,11 @@ actor TranscriptLoader {
         _ transcript: EpisodeTranscript,
         feedID: UUID,
         feedURL: URL,
-        credentials: FeedCredentials?
+        credentials: FeedCredentials?,
+        generation: UInt64
     ) async -> ParsedTranscript? {
         let key = TranscriptCacheKey(feedID: feedID, transcriptURL: transcript.url.absoluteString)
-        let generation = gate.generation(for: feedID)
+        guard gate.generation(for: feedID) == generation else { return nil }
         if let cached = cache[key] {
             remember(key)
             return cached

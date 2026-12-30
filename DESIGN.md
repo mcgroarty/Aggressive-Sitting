@@ -134,7 +134,8 @@ Assets on any other host load without those credentials.
 
 Removing a feed deletes all local data associated with that feed, including its
 stored credentials and any transcript text cached in memory for that
-subscription. A download that finishes after the removal is discarded.
+subscription. A download that finishes after the removal is discarded, and
+the loader does not try the next transcript link for that removed feed.
 
 Removal does **not** delete mindful minutes already credited to Apple Health.
 
