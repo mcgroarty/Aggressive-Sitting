@@ -4,12 +4,69 @@
 // Regression tests for the review fixes. All feeds, hosts, and credentials
 // are fictional.
 
+import AVFoundation
 import UIKit
 import XCTest
 @testable import AggressiveSitting
 
 @MainActor
 final class ReviewFixTests: XCTestCase {
+    func testOnlyCredentialedSameHostAudioUsesResourceLoader() throws {
+        let feedURL = URL(string: "https://feeds.example.com/show.xml")!
+        let audioURL = URL(string: "https://feeds.example.com/one.mp3")!
+        let credentials = FeedCredentials(username: "listener", password: "secret")
+        let controller = PlaybackController()
+        defer { controller.stopAndReset() }
+
+        let protectedAsset = try XCTUnwrap(controller.makeAsset(
+            for: audioURL, feedURL: feedURL, credentials: credentials
+        ))
+        XCTAssertEqual(protectedAsset.url.scheme, EpisodeAudioResourceLoader.customScheme)
+        XCTAssertNotNil(protectedAsset.resourceLoader.delegate)
+
+        // Fresh controllers ensure no previous delegate affects each case.
+        for credentials in [nil, FeedCredentials(username: "", password: "")] as [FeedCredentials?] {
+            let publicController = PlaybackController()
+            let publicAsset = try XCTUnwrap(publicController.makeAsset(
+                for: audioURL, feedURL: feedURL, credentials: credentials
+            ))
+            XCTAssertEqual(publicAsset.url, audioURL)
+            XCTAssertNil(publicAsset.resourceLoader.delegate)
+            publicController.stopAndReset()
+        }
+        let offHostController = PlaybackController()
+        let offHostURL = URL(string: "https://cdn.example.net/one.mp3")!
+        let offHostAsset = try XCTUnwrap(offHostController.makeAsset(
+            for: offHostURL, feedURL: feedURL, credentials: credentials
+        ))
+        XCTAssertEqual(offHostAsset.url, offHostURL)
+        XCTAssertNil(offHostAsset.resourceLoader.delegate)
+        offHostController.stopAndReset()
+    }
+
+    func testRejectedPlaybackClearsPreviousEpisodeBeforeReportingFailure() {
+        let controller = PlaybackController()
+        let feed = Feed(url: URL(string: "https://feeds.example.com/show.xml")!, title: "Example")
+        let episode = Episode(
+            id: "one", title: "One", audioURL: URL(string: "https://feeds.example.com/one.mp3")!
+        )
+        controller.play(episode: episode, feed: feed, credentials: nil, startAt: 0)
+        XCTAssertNotNil(controller.currentSnapshot.episodeID)
+
+        var failureCount = 0
+        controller.onFailure = { _ in
+            failureCount += 1
+            XCTAssertNil(controller.currentSnapshot.episodeID)
+            XCTAssertFalse(controller.currentSnapshot.isPlaying)
+        }
+        var rejectedEpisode = episode
+        rejectedEpisode.audioURL = URL(string: "http://feeds.example.com/one.mp3")!
+        controller.play(episode: rejectedEpisode, feed: feed, credentials: nil, startAt: 0)
+        XCTAssertEqual(failureCount, 1)
+        controller.onFailure = nil
+        controller.stopAndReset()
+    }
+
     func testLaunchScreenUsesTitleArtAndMatchingBackground() throws {
         // TEST_HOST loads the app bundle, so Bundle.main is the app.
         let launch = try XCTUnwrap(Bundle.main.infoDictionary?["UILaunchScreen"] as? [String: Any])

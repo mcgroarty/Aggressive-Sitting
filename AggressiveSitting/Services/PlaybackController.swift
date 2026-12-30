@@ -121,6 +121,9 @@ final class PlaybackController: NSObject {
     }
 
     deinit {
+        // URLSession retains its delegate until invalidation. Release the
+        // loader's session even if the controller is destroyed while loaded.
+        audioResourceLoader?.invalidate()
         // `deinit` is the destructor. Observers must be removed or the
         // player would call into a freed object.
         if let timeObserver {
@@ -150,6 +153,7 @@ final class PlaybackController: NSObject {
             CredentialPolicy.isAllowedFeedURL(feed.url),
             CredentialPolicy.isHTTPSURL(episode.audioURL)
         else {
+            stopAndReset()
             onFailure?("Could not play this episode.")
             return
         }
@@ -169,11 +173,7 @@ final class PlaybackController: NSObject {
         audioResourceLoader?.invalidate()
         audioResourceLoader = nil
         guard let asset = makeAsset(for: episode.audioURL, feedURL: feed.url, credentials: credentials) else {
-            player.pause()
-            itemFailed = true
-            wantsToPlay = false
-            snapshot.isPlaying = false
-            publish()
+            stopAndReset()
             onFailure?("Could not play this episode.")
             return
         }
@@ -607,26 +607,32 @@ final class PlaybackController: NSObject {
         return currentSeconds() >= duration - 0.25
     }
 
-    /// Gives AVFoundation an app-specific URL. Its supported resource-loader
-    /// delegate converts requests back to HTTPS and streams them via URLSession.
-    private func makeAsset(
+    /// Only credentialed same-host audio needs the custom scheme. Public and
+    /// off-host audio keep AVFoundation's normal networking and routing path.
+    func makeAsset(
         for audioURL: URL,
         feedURL: URL,
         credentials: FeedCredentials?
     ) -> AVURLAsset? {
         guard
             CredentialPolicy.isAllowedFeedURL(feedURL),
-            CredentialPolicy.isHTTPSURL(audioURL),
-            var components = URLComponents(url: audioURL, resolvingAgainstBaseURL: false)
+            CredentialPolicy.isHTTPSURL(audioURL)
         else {
             return nil
         }
+        guard CredentialPolicy.authorizationHeader(
+            feedURL: feedURL, assetURL: audioURL, credentials: credentials
+        ) != nil else {
+            return AVURLAsset(url: audioURL)
+        }
+        guard var components = URLComponents(url: audioURL, resolvingAgainstBaseURL: false) else { return nil }
         components.scheme = EpisodeAudioResourceLoader.customScheme
         guard let customURL = components.url else { return nil }
 
         let loader = EpisodeAudioResourceLoader(feedURL: feedURL, credentials: credentials)
         let asset = AVURLAsset(url: customURL)
         loader.install(on: asset)
+        // AVAssetResourceLoader's delegate is weak; retain it for the item.
         audioResourceLoader = loader
         return asset
     }

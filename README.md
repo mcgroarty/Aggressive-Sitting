@@ -99,10 +99,10 @@ The app is native Swift with SwiftUI and Apple frameworks only.
    backups.
 5. **Keychain** — optional feed credentials, stored as iCloud Keychain items
    and sent only over HTTPS to the exact host of that feed. Artwork is loaded
-   through the credential-aware client; episode audio uses a supported
-   AVFoundation resource loader backed by URLSession. It streams byte ranges
-   for seeking and rechecks HTTPS and exact-host credential policy on every
-   redirect.
+   through the credential-aware client; credentialed same-host audio uses a
+   supported AVFoundation resource loader backed by URLSession. It streams
+   byte ranges for seeking and rechecks HTTPS and exact-host credential
+   policy on every redirect.
 6. **Apple Health** — a mindful session written when an episode counts as
    listened, linked to local state by an app-generated identifier so the
    credit can be withdrawn later, including after a restore to a new iPhone.
@@ -155,12 +155,27 @@ earlier write fails after the replay has already started. The player shows
 `0:00` at the start of an episode. Cancelling Add Feed stops an in-flight
 add before it is saved.
 
-Protected episode audio uses `AVAssetResourceLoader` and URLSession rather
-than AVFoundation's undocumented URL-header option. The loader streams the
-byte ranges requested for playback and seeking, rejects non-HTTPS redirects,
+Credentialed same-host audio uses `AVAssetResourceLoader` and URLSession
+rather than AVFoundation's undocumented URL-header option. The loader streams
+the byte ranges requested for playback and seeking, rejects non-HTTPS redirects,
 and attaches feed credentials only when each request remains on the feed's
 exact host. Failed requests, including invalid credentials, stop playback
 and can be retried with Play.
+Public audio, empty credentials, and audio initially hosted elsewhere use
+the normal `AVURLAsset` path without feed credentials.
+
+### Needs device verification
+
+These checks remain manual; unit tests do not verify device playback:
+
+- [ ] Protected MP3 and M4A playback.
+- [ ] Forward/backward seeking and lock-screen scrubbing.
+- [ ] Same-host redirects and redirects to a CDN (no feed credentials at the CDN).
+- [ ] Wrong password produces a recoverable error; correcting it allows retry.
+- [ ] Playback with the screen locked and in the background.
+- [ ] Audio interruptions and appropriate resume behavior.
+- [ ] Public and off-host audio still play through the normal AVFoundation path.
+- [ ] AirPlay, particularly for custom-loader protected audio.
 
 ## Privacy
 

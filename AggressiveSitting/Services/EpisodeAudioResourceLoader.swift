@@ -10,6 +10,222 @@ import AVFoundation
 import Foundation
 import UniformTypeIdentifiers
 
+/// Pure request/response policy used by the delegate and unit tests.
+///
+/// Keeping HTTP parsing here is similar to separating a C++ protocol parser
+/// from its socket callbacks: the delegate owns streaming, while these
+/// functions decide what a request or response means.
+enum EpisodeAudioResourceLoaderPolicy {
+    struct ParsedContentRange: Equatable {
+        let start: Int64
+        let end: Int64
+        let total: Int64?
+    }
+
+    struct RequestRange: Equatable {
+        let offset: Int64
+        let header: String
+    }
+
+    struct ResponseInformation: Equatable {
+        let bytesToSkip: Int64
+        let contentLength: Int64?
+        let contentType: String?
+        let supportsByteRanges: Bool
+    }
+
+    enum ResponseEvaluation: Equatable {
+        case failure
+        case success(ResponseInformation)
+    }
+
+    /// Builds the Range header without relying on AVFoundation objects,
+    /// making bounded, open-ended, and probe requests straightforward to test.
+    static func rangeHeader(offset: Int64, length: Int64?, requestsAllDataToEnd: Bool) -> String {
+        let safeOffset = max(offset, 0)
+        guard let length else {
+            return "bytes=0-1"
+        }
+        guard !requestsAllDataToEnd, length > 0 else {
+            return "bytes=\(safeOffset)-"
+        }
+
+        let (end, overflow) = safeOffset.addingReportingOverflow(length - 1)
+        // An open-ended range is safer than accidentally omitting Range if a
+        // pathological length overflows Int64.
+        return overflow ? "bytes=\(safeOffset)-" : "bytes=\(safeOffset)-\(end)"
+    }
+
+    /// Matches AVFoundation's current-offset semantics and asks only for the
+    /// bytes still outstanding in a bounded request after a partial response.
+    static func requestRange(
+        requestedOffset: Int64,
+        currentOffset: Int64,
+        requestedLength: Int64?,
+        requestsAllDataToEnd: Bool
+    ) -> RequestRange {
+        let normalizedRequestedOffset = max(requestedOffset, 0)
+        let offset = max(normalizedRequestedOffset, currentOffset)
+        let length: Int64?
+        if let requestedLength, requestedLength > 0, !requestsAllDataToEnd {
+            let alreadyReceived = max(offset - normalizedRequestedOffset, 0)
+            length = max(requestedLength - alreadyReceived, 0)
+        } else {
+            length = requestedLength
+        }
+        return RequestRange(
+            offset: offset,
+            header: rangeHeader(
+                offset: offset,
+                length: length,
+                requestsAllDataToEnd: requestsAllDataToEnd
+            )
+        )
+    }
+
+    /// Parses RFC-style `bytes start-end/total` values, including an unknown
+    /// total (`*`), and rejects malformed or internally inconsistent bounds.
+    static func parseContentRange(_ value: String) -> ParsedContentRange? {
+        let pieces = value.trimmingCharacters(in: .whitespacesAndNewlines).split(
+            separator: " ",
+            omittingEmptySubsequences: true
+        )
+        guard pieces.count == 2, pieces[0].lowercased() == "bytes" else { return nil }
+
+        let boundsAndTotal = pieces[1].split(separator: "/", omittingEmptySubsequences: false)
+        guard boundsAndTotal.count == 2 else { return nil }
+        let bounds = boundsAndTotal[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard
+            bounds.count == 2,
+            let start = Int64(bounds[0]),
+            let end = Int64(bounds[1]),
+            start >= 0,
+            end >= start
+        else {
+            return nil
+        }
+
+        let total: Int64?
+        if boundsAndTotal[1] == "*" {
+            total = nil
+        } else if let parsedTotal = Int64(boundsAndTotal[1]), parsedTotal > end {
+            total = parsedTotal
+        } else {
+            return nil
+        }
+        return ParsedContentRange(start: start, end: end, total: total)
+    }
+
+    /// Converts an HTTP response into the metadata AVFoundation needs.
+    /// A 206 response must describe the requested start; a 200 response to a
+    /// seek is accepted by streaming and discarding its prefix.
+    static func evaluate(
+        response: HTTPURLResponse,
+        requestedOffset: Int64
+    ) -> ResponseEvaluation {
+        guard (200...299).contains(response.statusCode) else {
+            return .failure
+        }
+
+        let contentRange = response.value(forHTTPHeaderField: "Content-Range")
+            .flatMap(parseContentRange)
+        if response.statusCode == 206 {
+            guard let contentRange, contentRange.start == requestedOffset else {
+                return .failure
+            }
+        }
+
+        let contentLength: Int64?
+        if response.statusCode == 206 {
+            // For 206, Content-Length describes only this response's slice.
+            contentLength = contentRange?.total
+        } else {
+            contentLength = response.expectedContentLength >= 0 ? response.expectedContentLength : nil
+        }
+        let acceptsRanges = response.value(forHTTPHeaderField: "Accept-Ranges")?
+            .split(separator: ",")
+            .contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased() == "bytes" }) ?? false
+
+        return .success(
+            ResponseInformation(
+                bytesToSkip: response.statusCode == 200 ? max(requestedOffset, 0) : 0,
+                contentLength: contentLength,
+                contentType: contentType(mimeType: response.mimeType, url: response.url),
+                supportsByteRanges: response.statusCode == 206 || acceptsRanges
+            )
+        )
+    }
+
+    /// AVFoundation requires a Uniform Type Identifier, not an arbitrary MIME
+    /// string. If MIME mapping fails, infer one from the resource extension;
+    /// leaving it nil is safer than passing invalid type metadata.
+    static func contentType(mimeType: String?, url: URL?) -> String? {
+        if let mimeType, let type = UTType(mimeType: mimeType) {
+            return type.identifier
+        }
+        if let fileExtension = url?.pathExtension,
+           let type = UTType(filenameExtension: fileExtension) {
+            return type.identifier
+        }
+        return nil
+    }
+
+    /// Re-evaluates authorization for every redirect destination. The
+    /// CredentialPolicy also removes any copied Authorization header first.
+    static func redirectedRequest(
+        _ request: URLRequest,
+        feedURL: URL,
+        credentials: FeedCredentials?
+    ) -> URLRequest? {
+        guard let destination = request.url, CredentialPolicy.isHTTPSURL(destination) else {
+            return nil
+        }
+        var request = request
+        request.httpShouldHandleCookies = false
+        guard CredentialPolicy.applyAuthorization(
+            to: &request,
+            feedURL: feedURL,
+            credentials: credentials
+        ) else {
+            return nil
+        }
+        return request
+    }
+}
+
+/// A small task-ID map, kept internal so cancellation/removal bookkeeping can
+/// be tested without constructing AVFoundation loading-request objects.
+struct EpisodeAudioRequestRegistry<Value> {
+    private var values: [Int: Value] = [:]
+
+    var count: Int { values.count }
+
+    subscript(taskIdentifier: Int) -> Value? {
+        values[taskIdentifier]
+    }
+
+    mutating func insert(_ value: Value, for taskIdentifier: Int) {
+        values[taskIdentifier] = value
+    }
+
+    @discardableResult
+    mutating func removeValue(for taskIdentifier: Int) -> Value? {
+        values.removeValue(forKey: taskIdentifier)
+    }
+
+    @discardableResult
+    mutating func removeFirst(where predicate: (Value) -> Bool) -> Value? {
+        guard let entry = values.first(where: { predicate($0.value) }) else { return nil }
+        return values.removeValue(forKey: entry.key)
+    }
+
+    mutating func removeAll() -> [Value] {
+        let removed = Array(values.values)
+        values.removeAll()
+        return removed
+    }
+}
+
 /// Loads HTTPS episode audio for an `AVPlayerItem` without relying on
 /// undocumented AVFoundation options.
 final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate, URLSessionTaskDelegate {
@@ -18,7 +234,7 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
     /// AVFoundation invokes resource-loader methods on this queue. URLSession
     /// callbacks synchronize through it as well, so each loading request has
     /// one serialized owner instead of needing locks around AVFoundation.
-    let resourceLoaderQueue = DispatchQueue(label: "me.mcgroarty.aggressive-sitting.audio-resource-loader")
+    private let resourceLoaderQueue = DispatchQueue(label: "me.mcgroarty.aggressive-sitting.audio-resource-loader")
 
     private final class LoadingContext {
         let loadingRequest: AVAssetResourceLoadingRequest
@@ -56,7 +272,7 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: configuration, delegate: self, delegateQueue: sessionQueue)
     }()
-    private var loadingContexts: [Int: LoadingContext] = [:]
+    private var loadingContexts = EpisodeAudioRequestRegistry<LoadingContext>()
     private var isInvalidated = false
 
     init(feedURL: URL, credentials: FeedCredentials?) {
@@ -79,8 +295,7 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         resourceLoaderQueue.async {
             guard !self.isInvalidated else { return }
             self.isInvalidated = true
-            let contexts = Array(self.loadingContexts.values)
-            self.loadingContexts.removeAll()
+            let contexts = self.loadingContexts.removeAll()
             let error = self.loaderError(code: -999, description: "Audio loading was cancelled.")
             for context in contexts {
                 context.task?.cancel()
@@ -105,12 +320,17 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         }
 
         let dataRequest = loadingRequest.dataRequest
-        let requestedOffset = dataRequest.map { max($0.requestedOffset, $0.currentOffset) } ?? 0
+        let range = EpisodeAudioResourceLoaderPolicy.requestRange(
+            requestedOffset: dataRequest?.requestedOffset ?? 0,
+            currentOffset: dataRequest?.currentOffset ?? 0,
+            requestedLength: dataRequest.map { Int64($0.requestedLength) },
+            requestsAllDataToEnd: dataRequest?.requestsAllDataToEndOfResource ?? false
+        )
         let context = LoadingContext(
             loadingRequest: loadingRequest,
             feedURL: feedURL,
             credentials: credentials,
-            requestedOffset: requestedOffset,
+            requestedOffset: range.offset,
             requestsAllDataToEnd: dataRequest?.requestsAllDataToEndOfResource ?? false
         )
         var request = URLRequest(url: originalURL)
@@ -118,7 +338,7 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         request.httpShouldHandleCookies = false
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("AggressiveSitting/1.0", forHTTPHeaderField: "User-Agent")
-        addRangeHeader(to: &request, dataRequest: dataRequest, offset: requestedOffset)
+        request.setValue(range.header, forHTTPHeaderField: "Range")
         guard CredentialPolicy.applyAuthorization(
             to: &request,
             feedURL: feedURL,
@@ -130,7 +350,7 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
 
         let task = session.dataTask(with: request)
         context.task = task
-        loadingContexts[task.taskIdentifier] = context
+        loadingContexts.insert(context, for: task.taskIdentifier)
         task.resume()
         return true
     }
@@ -139,10 +359,10 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         _ resourceLoader: AVAssetResourceLoader,
         didCancel loadingRequest: AVAssetResourceLoadingRequest
     ) {
-        guard let entry = loadingContexts.first(where: { $0.value.loadingRequest === loadingRequest }) else {
+        guard let context = loadingContexts.removeFirst(where: { $0.loadingRequest === loadingRequest }) else {
             return
         }
-        loadingContexts.removeValue(forKey: entry.key)?.task?.cancel()
+        context.task?.cancel()
     }
 
     func urlSession(
@@ -153,24 +373,12 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         resourceLoaderQueue.sync {
-            guard
-                let context = loadingContexts[task.taskIdentifier],
-                let destination = newRequest.url,
-                CredentialPolicy.isHTTPSURL(destination)
-            else {
-                if let context = loadingContexts[task.taskIdentifier] {
-                    fail(context, with: loaderError(code: -1003, description: "An audio redirect was not allowed."))
-                }
+            guard let context = loadingContexts[task.taskIdentifier] else {
                 completionHandler(nil)
                 return
             }
-
-            // URLSession may copy Authorization from the previous request.
-            // Remove it first, then decide afresh for the redirect target.
-            var redirectedRequest = newRequest
-            redirectedRequest.httpShouldHandleCookies = false
-            guard CredentialPolicy.applyAuthorization(
-                to: &redirectedRequest,
+            guard let redirectedRequest = EpisodeAudioResourceLoaderPolicy.redirectedRequest(
+                newRequest,
                 feedURL: context.feedURL,
                 credentials: context.credentials
             ) else {
@@ -189,54 +397,34 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
         resourceLoaderQueue.sync {
-            guard
-                let context = loadingContexts[dataTask.taskIdentifier],
-                let response = response as? HTTPURLResponse,
-                (200...299).contains(response.statusCode)
-            else {
-                if let context = loadingContexts[dataTask.taskIdentifier] {
-                    fail(context, with: loaderError(code: -1011, description: "The audio server returned an error."))
-                }
+            guard let context = loadingContexts[dataTask.taskIdentifier] else {
                 completionHandler(.cancel)
                 return
             }
-
-            if response.statusCode == 206 {
-                guard
-                    let contentRange = response.value(forHTTPHeaderField: "Content-Range"),
-                    contentRangeStart(contentRange) == context.requestedOffset
-                else {
-                    fail(context, with: loaderError(code: -1011, description: "The audio range response was invalid."))
-                    completionHandler(.cancel)
-                    return
-                }
-            } else if context.requestedOffset > 0 {
-                // Some servers ignore Range and return the whole resource.
-                // Discard its prefix as it streams rather than buffering the
-                // entire file in memory before honoring a seek.
-                context.bytesToSkip = context.requestedOffset
+            guard let response = response as? HTTPURLResponse else {
+                fail(context, with: loaderError(code: -1011, description: "The audio server returned an error."))
+                completionHandler(.cancel)
+                return
             }
-
-            let rangeTotal = response.value(forHTTPHeaderField: "Content-Range").flatMap(contentRangeTotal)
-            let length: Int64?
-            if response.statusCode == 206 {
-                // `expectedContentLength` is only the current range's length,
-                // not the complete resource length.
-                length = rangeTotal
-            } else {
-                length = response.expectedContentLength >= 0 ? response.expectedContentLength : nil
+            let evaluation = EpisodeAudioResourceLoaderPolicy.evaluate(
+                response: response,
+                requestedOffset: context.requestedOffset
+            )
+            guard case let .success(responseInfo) = evaluation else {
+                fail(context, with: loaderError(code: -1011, description: "The audio server returned an error."))
+                completionHandler(.cancel)
+                return
             }
-            context.contentLength = length
-            if let information = context.loadingRequest.contentInformationRequest {
-                if let mimeType = response.mimeType {
-                    information.contentType = UTType(mimeType: mimeType)?.identifier ?? mimeType
+            context.bytesToSkip = responseInfo.bytesToSkip
+            context.contentLength = responseInfo.contentLength
+            if let contentInformation = context.loadingRequest.contentInformationRequest {
+                if let contentType = responseInfo.contentType {
+                    contentInformation.contentType = contentType
                 }
-                if let length {
-                    information.contentLength = length
+                if let contentLength = responseInfo.contentLength {
+                    contentInformation.contentLength = contentLength
                 }
-                information.isByteRangeAccessSupported =
-                    response.statusCode == 206 ||
-                    response.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes"
+                contentInformation.isByteRangeAccessSupported = responseInfo.supportsByteRanges
             }
 
             if context.loadingRequest.dataRequest == nil {
@@ -307,26 +495,6 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         }
     }
 
-    private func addRangeHeader(
-        to request: inout URLRequest,
-        dataRequest: AVAssetResourceLoadingDataRequest?,
-        offset: Int64
-    ) {
-        guard let dataRequest else {
-            request.setValue("bytes=0-1", forHTTPHeaderField: "Range")
-            return
-        }
-        let allData = dataRequest.requestsAllDataToEndOfResource
-        let length = Int64(dataRequest.requestedLength)
-        if allData || length <= 0 {
-            request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
-        } else {
-            let end = offset.addingReportingOverflow(length - 1)
-            guard !end.overflow else { return }
-            request.setValue("bytes=\(offset)-\(end.partialValue)", forHTTPHeaderField: "Range")
-        }
-    }
-
     private func originalHTTPSURL(from customURL: URL?) -> URL? {
         guard
             let customURL,
@@ -339,32 +507,14 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
         return components.url
     }
 
-    private func contentRangeStart(_ value: String) -> Int64? {
-        guard
-            let range = value.split(separator: " ").last,
-            let bounds = range.split(separator: "/").first,
-            let start = bounds.split(separator: "-").first
-        else {
-            return nil
-        }
-        return Int64(start)
-    }
-
-    private func contentRangeTotal(_ value: String) -> Int64? {
-        guard let total = value.split(separator: "/").last else { return nil }
-        return Int64(total)
-    }
-
     private func finish(_ context: LoadingContext) {
-        guard let entry = loadingContexts.first(where: { $0.value === context }) else { return }
-        loadingContexts.removeValue(forKey: entry.key)
+        guard loadingContexts.removeFirst(where: { $0 === context }) != nil else { return }
         context.loadingRequest.finishLoading()
         context.task?.cancel()
     }
 
     private func fail(_ context: LoadingContext, with error: Error) {
-        guard let entry = loadingContexts.first(where: { $0.value === context }) else { return }
-        loadingContexts.removeValue(forKey: entry.key)
+        guard loadingContexts.removeFirst(where: { $0 === context }) != nil else { return }
         context.loadingRequest.finishLoading(with: error)
         context.task?.cancel()
     }
