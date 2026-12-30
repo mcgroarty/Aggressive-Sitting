@@ -8,6 +8,7 @@
 
 import AVFoundation
 import Foundation
+import os
 import UniformTypeIdentifiers
 
 /// Pure request/response policy used by the delegate and unit tests.
@@ -274,6 +275,13 @@ struct EpisodeAudioRequestRegistry<Value> {
 final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate, URLSessionDataDelegate, URLSessionTaskDelegate {
     static let customScheme = "aggressivesitting-audio"
 
+    /// `os.Logger` is Apple's unified logging API (roughly a structured,
+    /// level-filtered printf). Errors appear in Xcode's console and Console.app.
+    private static let logger = Logger(
+        subsystem: "me.mcgroarty.aggressive-sitting",
+        category: "EpisodeAudioResourceLoader"
+    )
+
     /// AVFoundation invokes resource-loader methods on this queue. URLSession
     /// callbacks synchronize through it as well, so each loading request has
     /// one serialized owner instead of needing locks around AVFoundation.
@@ -468,6 +476,13 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
                 return
             }
             context.bytesToSkip = responseInfo.bytesToSkip
+            if responseInfo.bytesToSkip > 0 {
+                // The server ignored Range, so this read re-downloads and
+                // discards the prefix. Log it (visible in Console / Xcode)
+                // to show whether a shared-stream design is ever needed.
+                // Only the offset is logged: URLs may identify a private feed.
+                Self.logger.error("Server ignored Range; discarding \(responseInfo.bytesToSkip) prefix bytes.")
+            }
             context.contentLength = responseInfo.contentLength
             if let length = responseInfo.contentLength { knownContentLength = length }
             if let contentInformation = context.loadingRequest.contentInformationRequest {

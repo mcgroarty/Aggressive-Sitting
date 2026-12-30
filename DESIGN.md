@@ -139,6 +139,8 @@ minutes again. That outcome is accepted.
   offsets match delivered audio, remember a resource length learned by an
   earlier request, and fall back to the original URL's extension for the
   content type after a redirect.
+  When a server ignores Range and the loader must discard a prefix, it logs an
+  error so the owner can tell whether a shared-stream design is ever needed.
 - Keep playback and seeking inside the current episode.
 - Stop at the end of the episode. Do not auto-advance.
 - Support background playback.

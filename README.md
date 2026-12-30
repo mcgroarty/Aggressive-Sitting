@@ -169,6 +169,8 @@ completion.
 Only 200 and 206 responses are accepted, identity encoding is requested so
 offsets match the delivered bytes, and a length learned by one request is
 reused by later ones.
+A server that ignores Range is logged as an error, so it is visible if that
+fallback is ever worth replacing.
 Public audio, empty credentials, and audio initially hosted elsewhere use
 the normal `AVURLAsset` path without feed credentials.
 
