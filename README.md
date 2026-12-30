@@ -33,6 +33,10 @@ checked on that device.
   episodes, newest first, with title, length, date, and played status.
 - Play one episode at a time, with play/pause and scrubbing. Playback stops at
   the end of the episode and does not continue to another episode.
+- Show a transcript from the player when the feed provides WebVTT, SubRip,
+  or plain text. Timed transcripts highlight the current sentence and can
+  seek by tapping a sentence. If cues overlap, the most recently started
+  active sentence stays highlighted.
 - Keep playing in the background and from the lock screen, still one episode
   at a time.
 - Credit the full episode length as mindful minutes in Apple Health once
@@ -108,10 +112,14 @@ The app is native Swift with SwiftUI and Apple frameworks only.
    image on a matching background while the app starts.
 2. **Episode list** — one feed at a time, loaded from that feed’s RSS.
 3. **Player** — streams the selected episode and exposes transport controls in
-   the app, in the background, and on the lock screen.
-4. **Local state** — feeds, episode played status, and resume positions stored
-   as JSON in Application Support so they are included in iCloud device
-   backups.
+   the app, in the background, and on the lock screen. When the feed lists a
+   supported transcript, a Transcript button opens the script. Timed cues
+   follow the player position. When cues overlap, the most recently started
+   active cue is highlighted.
+4. **Local state** — feeds, episode played status, resume positions, and
+   transcript links stored as JSON in Application Support so they are
+   included in iCloud device backups. Transcript text is fetched on demand
+   and is not saved as an offline download.
 5. **Keychain** — optional feed credentials, stored as iCloud Keychain items
    and sent only over HTTPS to the exact host of that feed. Artwork is loaded
    through the credential-aware client; credentialed same-host audio uses a

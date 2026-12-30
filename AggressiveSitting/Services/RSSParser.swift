@@ -40,6 +40,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
     private var itemDuration = ""
     private var itemEnclosureURL: URL?
     private var itemArtworkURL: URL?
+    private var itemTranscripts: [EpisodeTranscript] = []
 
     private var parseFailed = false
 
@@ -98,6 +99,13 @@ final class RSSParser: NSObject, XMLParserDelegate {
                 if type.isEmpty || type.hasPrefix("audio/") || type == "application/octet-stream" {
                     itemEnclosureURL = url
                 }
+            }
+        case "podcast:transcript":
+            // The transcript tag is empty: url, type, language, and rel
+            // are attributes, not child text. Collect every entry. Format
+            // choice happens later and uses `type`, not `rel`.
+            if insideItem, let transcript = Self.makeTranscript(attributeDict) {
+                itemTranscripts.append(transcript)
             }
         case "itunes:image":
             if let href = attributeDict["href"], let url = Self.makeURL(href) {
@@ -179,7 +187,8 @@ final class RSSParser: NSObject, XMLParserDelegate {
             publishedAt: Self.parsePubDate(itemPubDate),
             duration: Self.parseDuration(itemDuration),
             audioURL: audioURL,
-            artworkURL: artwork
+            artworkURL: artwork,
+            transcripts: itemTranscripts
         )
         episodes.append(episode)
     }
@@ -191,6 +200,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
         itemDuration = ""
         itemEnclosureURL = nil
         itemArtworkURL = nil
+        itemTranscripts = []
     }
 
     private func reset() {
@@ -206,6 +216,25 @@ final class RSSParser: NSObject, XMLParserDelegate {
     }
 
     // MARK: - Field parsers
+
+    /// Builds a transcript link when the tag has an HTTPS URL and a type.
+    ///
+    /// A missing URL or type is skipped. The rest of the episode is still
+    /// playable. Non-HTTPS URLs are dropped for the same reason audio
+    /// enclosures are: the app does not fetch HTTP assets.
+    static func makeTranscript(_ attributes: [String: String]) -> EpisodeTranscript? {
+        guard let url = makeURL(attributes["url"]) else { return nil }
+        let type = attributes["type"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !type.isEmpty else { return nil }
+        let language = attributes["language"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rel = attributes["rel"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return EpisodeTranscript(
+            url: url,
+            type: type,
+            language: (language?.isEmpty == false) ? language : nil,
+            rel: (rel?.isEmpty == false) ? rel : nil
+        )
+    }
 
     /// Accepts HTTPS URLs with a host. HTTP, FTP, file, and other schemes
     /// are rejected so the player never receives an asset App Transport

@@ -63,6 +63,35 @@ final class RSSParserTests: XCTestCase {
         XCTAssertEqual(parsed.episodes.first?.id, "cdata-guid-1")
     }
 
+    func testParsesPodcastTranscriptTagsAndIgnoresIncompleteOnes() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+          <channel>
+            <title>Example Meditation Podcast</title>
+            <item>
+              <title>Transcript Episode</title>
+              <guid>episode-transcript</guid>
+              <enclosure url="https://feeds.example.com/audio/transcript.mp3" type="audio/mpeg"/>
+              <podcast:transcript url="https://feeds.example.com/ep.vtt" type="text/vtt" language="en" rel="captions"/>
+              <podcast:transcript url="https://feeds.example.com/ep.txt" type="text/plain" language="en" rel="captions"/>
+              <podcast:transcript url="https://feeds.example.com/ep.html" type="text/html"/>
+              <podcast:transcript url="http://feeds.example.com/ep.srt" type="application/x-subrip"/>
+              <podcast:transcript type="text/vtt"/>
+            </item>
+          </channel>
+        </rss>
+        """
+        let parsed = try RSSParser().parse(data: Data(xml.utf8))
+        let episode = try XCTUnwrap(parsed.episodes.first)
+        XCTAssertEqual(episode.transcripts.count, 3)
+        XCTAssertEqual(episode.transcripts[0].type, "text/vtt")
+        XCTAssertEqual(episode.transcripts[0].language, "en")
+        XCTAssertEqual(episode.transcripts[0].rel, "captions")
+        XCTAssertEqual(episode.transcripts[1].type, "text/plain")
+        XCTAssertEqual(episode.transcripts[2].type, "text/html")
+    }
+
     func testRejectsNonHTTPSEnclosures() throws {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>

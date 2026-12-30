@@ -13,6 +13,14 @@ struct PlayerView: View {
     @State private var sliderValue: Double = 0
     @State private var isScrubbing = false
     @State private var artworkImage: UIImage?
+    @State private var showingTranscript = false
+
+    /// Feed and episode together. Episode IDs can repeat across feeds.
+    private var transcriptTaskID: String {
+        let feed = store.playback.feedID?.uuidString ?? ""
+        let episode = store.playback.episodeID ?? ""
+        return feed + "|" + episode
+    }
 
     var body: some View {
         NavigationStack {
@@ -84,6 +92,16 @@ struct PlayerView: View {
                     }
                 }
 
+                // Hide the control when the feed listed no transcript this
+                // app can show. A disabled button would still take space
+                // and imply a transcript exists.
+                if store.currentEpisodeHasTranscript {
+                    Button("Transcript") {
+                        showingTranscript = true
+                    }
+                    .accessibilityHint("Shows the episode transcript")
+                }
+
                 Spacer()
             }
             .padding()
@@ -104,6 +122,13 @@ struct PlayerView: View {
             }
             .task(id: store.playback.artworkURL) {
                 await loadArtwork()
+            }
+            .task(id: transcriptTaskID) {
+                await store.loadTranscriptForCurrentEpisode()
+            }
+            .sheet(isPresented: $showingTranscript) {
+                TranscriptView()
+                    .environmentObject(store)
             }
             .alert(
                 "Aggressive Sitting",

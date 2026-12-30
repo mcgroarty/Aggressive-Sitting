@@ -14,6 +14,22 @@ struct AppMessage: Identifiable, Equatable {
     var text: String
 }
 
+/// What the player should show for the current episode's transcript.
+enum TranscriptViewState: Equatable {
+    case unavailable
+    case loading
+    case timed([TranscriptCue])
+    case plain(String)
+    case failed
+}
+
+/// Identifies one transcript load. The episode ID alone is not unique,
+/// because two feeds can reuse the same GUID.
+private struct TranscriptLoadKey: Equatable {
+    var feedID: UUID
+    var episodeID: String
+}
+
 /// Main app state. `@MainActor` means every method runs on the UI thread,
 /// similar to requiring that a C++ GUI object is only touched from the
 /// message loop thread.
@@ -26,6 +42,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var playback: PlaybackSnapshot = .idle
     @Published var message: AppMessage?
     @Published var isAddingFeed = false
+    /// Transcript for the episode currently in the player. The player view
+    /// reads this instead of downloading files itself.
+    @Published private(set) var transcriptState: TranscriptViewState = .unavailable
 
     private let persistence: PersistenceStore
     private let credentials: CredentialStoring
@@ -33,6 +52,11 @@ final class AppStore: ObservableObject {
     private let health: HealthStoring
     let artworkCache: ArtworkCache
     let player: PlaybackController
+    private let transcriptLoader: TranscriptLoader
+    /// Feed and episode whose transcript load is in flight or already shown.
+    /// Episode IDs can repeat across feeds, so both values are required.
+    /// A late download for a previous episode must not replace this one.
+    private var transcriptLoadKey: TranscriptLoadKey?
 
     private var snapshot = AppSnapshot()
     private var healthAuthorizationRequested = false
@@ -57,6 +81,7 @@ final class AppStore: ObservableObject {
         health: HealthStoring,
         artworkCache: ArtworkCache,
         player: PlaybackController,
+        transcriptLoader: TranscriptLoader = TranscriptLoader(fetcher: TranscriptClient()),
         persistenceAvailable: Bool = true,
         startupMessage: String? = nil
     ) {
@@ -66,6 +91,7 @@ final class AppStore: ObservableObject {
         self.health = health
         self.artworkCache = artworkCache
         self.player = player
+        self.transcriptLoader = transcriptLoader
         self.persistenceAvailable = persistenceAvailable
         if let startupMessage {
             self.message = AppMessage(text: startupMessage)
@@ -216,6 +242,9 @@ final class AppStore: ObservableObject {
         if playback.feedID == feed.id {
             player.stopAndReset()
         }
+        // Drop this subscription's cached transcripts now. A download that
+        // finishes later must not put the old script back in the cache.
+        transcriptLoader.invalidate(feedID: feed.id)
         snapshot.feeds.removeAll { $0.id == feed.id }
         snapshot.progressByFeed.removeValue(forKey: feed.id.uuidString)
         do {
@@ -343,6 +372,55 @@ final class AppStore: ObservableObject {
         guard let feed = feed(id: feedID) else { return nil }
         guard let episode = feed.episodes.first(where: { $0.id == episodeID }) else { return nil }
         return (feed, episode)
+    }
+
+    /// True when the current episode lists a transcript format the player
+    /// can show. The button stays hidden for episodes with no such link.
+    var currentEpisodeHasTranscript: Bool {
+        guard let episode = currentEpisode()?.1 else { return false }
+        return TranscriptSelector.hasSupportedTranscript(episode.transcripts)
+    }
+
+    /// Fetches the current episode's transcript on demand.
+    ///
+    /// The download uses the same host and HTTPS rules as artwork. A timed
+    /// file is preferred; plain text is the fallback. The result is kept in
+    /// memory only.
+    func loadTranscriptForCurrentEpisode() async {
+        guard let (feed, episode) = currentEpisode(),
+              TranscriptSelector.hasSupportedTranscript(episode.transcripts)
+        else {
+            transcriptLoadKey = nil
+            transcriptState = .unavailable
+            return
+        }
+        let key = TranscriptLoadKey(feedID: feed.id, episodeID: episode.id)
+        if transcriptLoadKey == key {
+            switch transcriptState {
+            case .timed, .plain, .loading:
+                return
+            case .unavailable, .failed:
+                break
+            }
+        }
+        transcriptLoadKey = key
+        transcriptState = .loading
+        let creds = try? credentials.credentials(for: feed.id)
+        let parsed = await transcriptLoader.load(
+            transcripts: episode.transcripts,
+            feedID: feed.id,
+            feedURL: feed.url,
+            credentials: creds
+        )
+        guard transcriptLoadKey == key else { return }
+        switch parsed {
+        case .timed(let cues):
+            transcriptState = .timed(cues)
+        case .plain(let text):
+            transcriptState = .plain(text)
+        case nil:
+            transcriptState = .failed
+        }
     }
 
     /// Loads artwork through the credential-aware client and cache.
