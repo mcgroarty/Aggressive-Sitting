@@ -130,6 +130,11 @@ minutes again. That outcome is accepted.
   when the current request is to the feed's exact host. Reject HTTPS-to-HTTP
   redirects. Stream byte ranges so seeking does not require buffering the
   complete episode before playback.
+- For protected audio, advertise emulated seeking when a full response has
+  a known length. Supply only recognized audiovisual content types, using the
+  file extension when the MIME type is generic or unrecognized. Fail metadata
+  requests with unknown resource length and open-ended streams that finish
+  before the known resource end; do not report them as successful completion.
 - Keep playback and seeking inside the current episode.
 - Stop at the end of the episode. Do not auto-advance.
 - Support background playback.

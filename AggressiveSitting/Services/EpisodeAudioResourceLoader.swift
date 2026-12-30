@@ -121,7 +121,8 @@ enum EpisodeAudioResourceLoaderPolicy {
     /// seek is accepted by streaming and discarding its prefix.
     static func evaluate(
         response: HTTPURLResponse,
-        requestedOffset: Int64
+        requestedOffset: Int64,
+        requiresContentInformation: Bool = false
     ) -> ResponseEvaluation {
         guard (200...299).contains(response.statusCode) else {
             return .failure
@@ -142,32 +143,59 @@ enum EpisodeAudioResourceLoaderPolicy {
         } else {
             contentLength = response.expectedContentLength >= 0 ? response.expectedContentLength : nil
         }
+        // AVFoundation's contentLength is not optional: do not finish a
+        // metadata request with its default zero when the total is unknown.
+        guard !requiresContentInformation || contentLength != nil else {
+            return .failure
+        }
         let acceptsRanges = response.value(forHTTPHeaderField: "Accept-Ranges")?
             .split(separator: ",")
             .contains(where: { $0.trimmingCharacters(in: .whitespaces).lowercased() == "bytes" }) ?? false
 
+        // AVFoundation asks about the loader's capabilities, not just the
+        // server's: a known-length 200 can serve seeks by skipping its prefix.
         return .success(
             ResponseInformation(
                 bytesToSkip: response.statusCode == 200 ? max(requestedOffset, 0) : 0,
                 contentLength: contentLength,
                 contentType: contentType(mimeType: response.mimeType, url: response.url),
                 supportsByteRanges: response.statusCode == 206 || acceptsRanges
+                    || (response.statusCode == 200 && contentLength != nil)
             )
         )
     }
 
     /// AVFoundation requires a Uniform Type Identifier, not an arbitrary MIME
-    /// string. If MIME mapping fails, infer one from the resource extension;
+    /// string. If MIME mapping is generic or dynamic, try the resource extension;
     /// leaving it nil is safer than passing invalid type metadata.
     static func contentType(mimeType: String?, url: URL?) -> String? {
-        if let mimeType, let type = UTType(mimeType: mimeType) {
+        if let mimeType, let type = UTType(mimeType: mimeType),
+           !type.isDynamic, type.conforms(to: .audiovisualContent) {
             return type.identifier
         }
         if let fileExtension = url?.pathExtension,
-           let type = UTType(filenameExtension: fileExtension) {
+           let type = UTType(filenameExtension: fileExtension),
+           !type.isDynamic, type.conforms(to: .audiovisualContent) {
             return type.identifier
         }
         return nil
+    }
+
+    /// Called at network EOF, not after each chunk. An open-ended request
+    /// must reach the known resource end, even if a 206 slice ended cleanly.
+    /// Bounded requests may end early only at the resource's actual end.
+    static func isCompleteAtEndOfStream(
+        requestedOffset: Int64,
+        requestedLength: Int64,
+        currentOffset: Int64,
+        requestsAllDataToEnd: Bool,
+        contentLength: Int64?
+    ) -> Bool {
+        if requestsAllDataToEnd {
+            return contentLength.map { currentOffset >= $0 } ?? true
+        }
+        return currentOffset - requestedOffset >= requestedLength
+            || (contentLength.map { currentOffset >= $0 } ?? false)
     }
 
     /// Re-evaluates authorization for every redirect destination. The
@@ -408,7 +436,8 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
             }
             let evaluation = EpisodeAudioResourceLoaderPolicy.evaluate(
                 response: response,
-                requestedOffset: context.requestedOffset
+                requestedOffset: context.requestedOffset,
+                requiresContentInformation: context.loadingRequest.contentInformationRequest != nil
             )
             guard case let .success(responseInfo) = evaluation else {
                 fail(context, with: loaderError(code: -1011, description: "The audio server returned an error."))
@@ -480,11 +509,14 @@ final class EpisodeAudioResourceLoader: NSObject, AVAssetResourceLoaderDelegate,
             guard let context = loadingContexts[task.taskIdentifier] else { return }
             if let error {
                 fail(context, with: error)
-            } else if let dataRequest = context.loadingRequest.dataRequest,
-                      !context.requestsAllDataToEnd {
-                let targetOffset = dataRequest.requestedOffset + Int64(dataRequest.requestedLength)
-                if dataRequest.currentOffset < targetOffset,
-                   context.contentLength.map({ dataRequest.currentOffset < $0 }) ?? true {
+            } else if let dataRequest = context.loadingRequest.dataRequest {
+                if !EpisodeAudioResourceLoaderPolicy.isCompleteAtEndOfStream(
+                    requestedOffset: dataRequest.requestedOffset,
+                    requestedLength: Int64(dataRequest.requestedLength),
+                    currentOffset: dataRequest.currentOffset,
+                    requestsAllDataToEnd: context.requestsAllDataToEnd,
+                    contentLength: context.contentLength
+                ) {
                     fail(context, with: loaderError(code: -1009, description: "The audio stream ended unexpectedly."))
                     return
                 }

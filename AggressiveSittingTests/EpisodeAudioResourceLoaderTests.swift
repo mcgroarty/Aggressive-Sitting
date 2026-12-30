@@ -135,10 +135,107 @@ final class EpisodeAudioResourceLoaderTests: XCTestCase {
         XCTAssertNotEqual(info.contentType, "application/x-unmapped-audio")
         XCTAssertEqual(
             info.contentType,
-            UTType(mimeType: "application/x-unmapped-audio")?.identifier
-                ?? UTType(filenameExtension: "mp3")?.identifier
+            UTType(filenameExtension: "mp3")?.identifier
         )
-        XCTAssertFalse(info.supportsByteRanges)
+        XCTAssertTrue(info.supportsByteRanges, "The loader emulates seeking by discarding the prefix.")
+    }
+
+    func testContentTypeRejectsGenericDynamicAndNonMediaTypes() {
+        for mimeType in ["application/octet-stream", "application/x-unmapped-audio", "text/plain"] {
+            for fileExtension in ["mp3", "m4a"] {
+                XCTAssertEqual(
+                    EpisodeAudioResourceLoaderPolicy.contentType(
+                        mimeType: mimeType,
+                        url: URL(string: "https://media.example.net/episode.\(fileExtension)")
+                    ),
+                    UTType(filenameExtension: fileExtension)?.identifier
+                )
+            }
+        }
+        for fileExtension in ["txt", "unmappedextension"] {
+            XCTAssertNil(
+                EpisodeAudioResourceLoaderPolicy.contentType(
+                    mimeType: "application/octet-stream",
+                    url: URL(string: "https://media.example.net/episode.\(fileExtension)")
+                )
+            )
+        }
+        XCTAssertNil(EpisodeAudioResourceLoaderPolicy.contentType(mimeType: nil, url: nil))
+    }
+
+    func testMetadataRequiresKnownWholeResourceLength() throws {
+        for response in [
+            try makeResponse(status: 206, headers: ["Content-Range": "bytes 0-1/*", "Content-Length": "2"]),
+            try makeResponse(status: 200, headers: ["Transfer-Encoding": "chunked"])
+        ] {
+            XCTAssertEqual(
+                EpisodeAudioResourceLoaderPolicy.evaluate(
+                    response: response,
+                    requestedOffset: 0,
+                    requiresContentInformation: true
+                ),
+                .failure
+            )
+        }
+        for response in [
+            try makeResponse(status: 206, headers: ["Content-Range": "bytes 0-1/100"]),
+            try makeResponse(status: 200, headers: ["Content-Length": "100"])
+        ] {
+            guard case let .success(info) = EpisodeAudioResourceLoaderPolicy.evaluate(
+                response: response,
+                requestedOffset: 0,
+                requiresContentInformation: true
+            ) else {
+                return XCTFail("Known resource lengths must remain accepted.")
+            }
+            XCTAssertEqual(info.contentLength, 100)
+        }
+    }
+
+    func testOpenEndedStreamMustReachKnownResourceEnd() {
+        for currentOffset in [Int64(20), 30, 999, 1000] {
+            XCTAssertEqual(
+                EpisodeAudioResourceLoaderPolicy.isCompleteAtEndOfStream(
+                    requestedOffset: 20,
+                    requestedLength: 10,
+                    currentOffset: currentOffset,
+                    requestsAllDataToEnd: true,
+                    contentLength: 1000
+                ),
+                currentOffset == 1000
+            )
+        }
+        XCTAssertTrue(
+            EpisodeAudioResourceLoaderPolicy.isCompleteAtEndOfStream(
+                requestedOffset: 20,
+                requestedLength: 10,
+                currentOffset: 30,
+                requestsAllDataToEnd: true,
+                contentLength: nil
+            ),
+            "For data-only requests with no total, network EOF determines the end."
+        )
+    }
+
+    func testBoundedStreamCompletesAtRequestedEndOrResourceEnd() {
+        for (currentOffset, contentLength, expected) in [
+            (Int64(25), Optional<Int64>.some(1000), false),
+            (30, .some(1000), true),
+            (25, .some(25), true),
+            (25, nil, false),
+            (30, nil, true)
+        ] {
+            XCTAssertEqual(
+                EpisodeAudioResourceLoaderPolicy.isCompleteAtEndOfStream(
+                    requestedOffset: 20,
+                    requestedLength: 10,
+                    currentOffset: currentOffset,
+                    requestsAllDataToEnd: false,
+                    contentLength: contentLength
+                ),
+                expected
+            )
+        }
     }
 
     func testUnauthorizedAndForbiddenResponsesFail() throws {

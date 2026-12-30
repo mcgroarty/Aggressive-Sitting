@@ -161,6 +161,11 @@ the byte ranges requested for playback and seeking, rejects non-HTTPS redirects,
 and attaches feed credentials only when each request remains on the feed's
 exact host. Failed requests, including invalid credentials, stop playback
 and can be retried with Play.
+Known-length full responses support seeking by discarding their prefix.
+Generic or unknown MIME types fall back to a recognized audiovisual file
+extension. Metadata requests without a total length and open-ended streams
+ending before the known resource end fail rather than reporting misleading
+completion.
 Public audio, empty credentials, and audio initially hosted elsewhere use
 the normal `AVURLAsset` path without feed credentials.
 
