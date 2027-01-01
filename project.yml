@@ -29,11 +29,12 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.mcgroarty.aggressive-sitting
         PRODUCT_NAME: AggressiveSitting
-        # The app target does not generate Info.plist. Keys such as
-        # ITSAppUsesNonExemptEncryption belong in that file, not in an
-        # INFOPLIST_KEY build setting. Regenerating the project must keep
-        # INFOPLIST_FILE pointed at the same checked-in plist.
-        INFOPLIST_FILE: AggressiveSitting/Info.plist
+        # The app target does not use Xcode's generated Info.plist keys.
+        # Keys such as ITSAppUsesNonExemptEncryption belong in the
+        # checked-in plist. The stamp script copies that file into
+        # DERIVED_FILE_DIR and writes ASBuildDate there. INFOPLIST_FILE
+        # points at the generated copy so a build does not edit git.
+        INFOPLIST_FILE: $(DERIVED_FILE_DIR)/AggressiveSitting-Info.plist
         CODE_SIGN_ENTITLEMENTS: AggressiveSitting/AggressiveSitting.entitlements
         CODE_SIGN_STYLE: Automatic
         # Left empty on purpose. The owner selects a signing team in Xcode.
@@ -48,6 +49,28 @@ targets:
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: 1.0
         SWIFT_STRICT_CONCURRENCY: targeted
+    # Runs before the app bundle is assembled, and therefore before code
+    # signing. The script copies the checked-in Info.plist into
+    # DERIVED_FILE_DIR and writes ASBuildDate there. INFOPLIST_FILE points
+    # at that generated plist, so the date lands in the built app without
+    # editing the git working tree.
+    #
+    # basedOnDependencyAnalysis is off so Xcode cannot skip the stamp and
+    # leave yesterday's date in an incremental build. The generated plist
+    # is the declared output, which lets the script write it when
+    # ENABLE_USER_SCRIPT_SANDBOXING is on. The built app Info.plist cannot
+    # be that output, because Xcode already produces that file.
+    preBuildScripts:
+      - name: Stamp build date
+        basedOnDependencyAnalysis: false
+        shell: /bin/sh
+        script: |
+          "$SRCROOT/Scripts/stamp-build-date.sh"
+        inputFiles:
+          - $(SRCROOT)/Scripts/stamp-build-date.sh
+          - $(SRCROOT)/AggressiveSitting/Info.plist
+        outputFiles:
+          - $(DERIVED_FILE_DIR)/AggressiveSitting-Info.plist
     scheme:
       testTargets:
         - AggressiveSittingTests

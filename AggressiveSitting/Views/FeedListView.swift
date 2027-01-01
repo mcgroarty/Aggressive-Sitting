@@ -7,9 +7,15 @@ import SwiftUI
 
 struct FeedListView: View {
     @EnvironmentObject private var store: AppStore
+    /// `scenePhase` changes when the app moves between foreground and
+    /// background. The warning is recomputed on the way back to
+    /// `.active`, so an app left open overnight can pick up a new age.
+    @Environment(\.scenePhase) private var scenePhase
     @Binding var path: NavigationPath
     @Binding var showingPlayer: Bool
     @State private var showingAddFeed = false
+    /// Current warning for this build. `.none` hides the text entirely.
+    @State private var buildAgeWarning: BuildAgeWarning = .none
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,6 +79,14 @@ struct FeedListView: View {
         .task {
             await store.refreshAll()
         }
+        .onAppear {
+            refreshBuildAgeWarning()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                refreshBuildAgeWarning()
+            }
+        }
     }
 
     private var titleHeader: some View {
@@ -87,9 +101,48 @@ struct FeedListView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+            if let message = BuildAgePolicy.message(for: buildAgeWarning) {
+                buildAgeBanner(message: message)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
+    }
+
+    /// Non-blocking age notice under the title image. There is no alert.
+    private func buildAgeBanner(message: String) -> some View {
+        let urgent = buildAgeWarning.days.map { $0 >= BuildAgePolicy.urgentAgeDays } ?? false
+        return Text(message)
+            // `.footnote` follows Dynamic Type, including larger
+            // accessibility sizes, instead of a fixed point size.
+            .font(.footnote)
+            .multilineTextAlignment(.center)
+            // Urgent text stays white on system red in both appearances.
+            // The ordinary warning uses the secondary label color.
+            .foregroundStyle(urgent ? Color.white : Color.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity)
+            .background(urgent ? Color.red : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .accessibilityLabel(message)
+    }
+
+    /// Reads `ASBuildDate` from the built Info.plist and updates the banner.
+    ///
+    /// A missing or invalid key shows no warning. Debug builds log that
+    /// case so a broken stamp is visible while developing.
+    private func refreshBuildAgeWarning() {
+        let raw = Bundle.main.object(forInfoDictionaryKey: BuildAgePolicy.infoPlistKey) as? String
+        let warning = BuildAgePolicy.warning(buildDate: raw, today: Date())
+        if warning == .none, BuildAgePolicy.ageInDays(buildDate: raw, today: Date()) == nil {
+            #if DEBUG
+            // `print` is enough here. The app has no logging framework,
+            // and this path should be rare outside a broken build.
+            print("Build age warning skipped: ASBuildDate is missing or invalid.")
+            #endif
+        }
+        buildAgeWarning = warning
     }
 
     private func deleteFeeds(at offsets: IndexSet) {

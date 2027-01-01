@@ -31,6 +31,9 @@ checked on that device.
   username and password for a feed. Feeds and episode assets must use HTTPS.
 - Show feeds as the top-level menu. Opening a feed shows only that feed’s
   episodes, newest first, with title, length, date, and played status.
+  When the installed build is at least 70 days old, a short warning under
+  the title image says to install a new build before the 90-day expiry.
+  At 83 days the warning turns red. Installing a new build resets it.
 - Play one episode at a time, with play/pause and scrubbing. Playback stops at
   the end of the episode and does not continue to another episode.
 - Show a transcript from the player when the feed provides WebVTT, SubRip,
@@ -109,7 +112,10 @@ The app is native Swift with SwiftUI and Apple frameworks only.
 
 1. **Feed list** — the home screen. The title image sits at the top. The user
    adds or removes RSS feeds here. The launch screen shows the same title
-   image on a matching background while the app starts.
+   image on a matching background while the app starts. A build-age warning
+   can appear under that image. The build stamps `ASBuildDate` into the
+   generated `Info.plist` as a UTC date, without editing the checked-in
+   plist. `SOURCE_DATE_EPOCH` overrides the date for a reproducible build.
 2. **Episode list** — one feed at a time, loaded from that feed’s RSS.
 3. **Player** — streams the selected episode and exposes transport controls in
    the app, in the background, and on the lock screen. When the feed lists a

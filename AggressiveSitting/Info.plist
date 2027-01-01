@@ -41,6 +41,15 @@
 	-->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!--
+	  ASBuildDate is the UTC calendar date of this build, as YYYY-MM-DD.
+	  The value below is a placeholder. The "Stamp build date" script
+	  copies this file into DERIVED_FILE_DIR and replaces the date there.
+	  This checked-in file is not edited by the build. The running app
+	  hides the age warning if the key is missing or cannot be parsed.
+	-->
+	<key>ASBuildDate</key>
+	<string></string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Aggressive Sitting reads mindful minutes so it can remove the credit for an episode you mark unplayed.</string>
 	<key>NSHealthUpdateUsageDescription</key>

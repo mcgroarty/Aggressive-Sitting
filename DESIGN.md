@@ -36,6 +36,16 @@ Feeds are the top-level menu.
 
 The owner-supplied title image is shown at the top of this list.
 
+Each build records its UTC calendar date, with no time of day, in the
+built `Info.plist` key `ASBuildDate`. The checked-in plist is not edited
+by the build. When that date is at least 70 days before today’s UTC
+date, the feed list shows a short warning under the title image. At 83
+days or more, the same warning uses a red background. The warning does
+not depend on whether the app was installed from Xcode or TestFlight.
+A missing or invalid build date shows no warning. The age is checked
+again when the app returns to the foreground. Uploading and installing
+a new build records a new date and clears the warning.
+
 While the app launches, the system launch screen shows that same title
 image on a background that matches the artwork’s edges.
 
@@ -371,6 +381,12 @@ These items were open before implementation and are now decided:
   with artwork, slider, play/pause, and 15-second skips.
 - Launch screen: Info.plist `UILaunchScreen` with the title art and a
   matching edge background. No launch storyboard.
+- Build date: a Run Script phase copies the checked-in Info.plist into
+  `DERIVED_FILE_DIR` and stamps `ASBuildDate` on that copy. Xcode uses
+  the generated plist, so the git working tree stays clean. If
+  `SOURCE_DATE_EPOCH` is set, that timestamp supplies the UTC date;
+  otherwise the script uses the current UTC date. The warning thresholds
+  are 70 days, 83 days, and a 90-day expiry.
 - How the user enters a feed URL and optional credentials: an Add Feed sheet
   with an HTTPS URL field, optional username, and optional password.
 - Empty, loading, and error states: empty-list copy, a progress indicator while
