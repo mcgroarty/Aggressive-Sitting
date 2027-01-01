@@ -17,6 +17,11 @@ struct FeedListView: View {
     /// Current warning for this build. `.none` hides the text entirely.
     @State private var buildAgeWarning: BuildAgeWarning = .none
 
+    /// Dark red used behind the urgent warning. White text on this color
+    /// is above 4.5:1 contrast. The components are sRGB, the same scale
+    /// CSS uses for `#B00020`.
+    private static let urgentBannerRed = Color(red: 176 / 255, green: 0, blue: 32 / 255)
+
     var body: some View {
         VStack(spacing: 0) {
             List {
@@ -117,13 +122,15 @@ struct FeedListView: View {
             // accessibility sizes, instead of a fixed point size.
             .font(.footnote)
             .multilineTextAlignment(.center)
-            // Urgent text stays white on system red in both appearances.
-            // The ordinary warning uses the secondary label color.
+            // Urgent text stays white on a dark red in both appearances.
+            // System red is too light for small white text: the contrast
+            // is about 3.4:1, below the 4.5:1 needed for footnote-sized
+            // text. This darker red keeps the warning obvious and readable.
             .foregroundStyle(urgent ? Color.white : Color.secondary)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
-            .background(urgent ? Color.red : Color.clear)
+            .background(urgent ? Self.urgentBannerRed : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .accessibilityLabel(message)
     }
