@@ -252,6 +252,11 @@ Repeat only these steps:
 - Each TestFlight build expires after 90 days. Upload a fresh build before
   the current one expires. See
   [TestFlight overview](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/).
+  The feed list warns when the installed build is at least 70 days old,
+  and the warning turns red at 83 days. The warning uses the build’s UTC
+  date and appears for Xcode installs and TestFlight installs alike.
+  Uploading and installing a new build records a new date and clears the
+  warning.
 - An Xcode development install uses a development provisioning profile.
   Apple documents that profile lifetime as typically not more than a year.
   Those installs also require Developer Mode. A free personal team expires
